@@ -155,6 +155,7 @@ body.cam-on .camdot { display: inline-flex; }
     <div class="row"><label for="city">場所</label>
       <select id="city"></select></div>
     <div class="row" id="geoRow" hidden><span class="lab">現在地</span><button class="btn" id="geoBtn" type="button">現在地を使う</button></div>
+    <p class="note" id="geoNote" hidden></p>
     <label class="check" id="liveRow" hidden><input type="checkbox" id="live"> 実際の天候を使う(Open-Meteo)</label>
     <div class="row"><label for="weather">天候</label>
       <select id="weather">
@@ -1079,7 +1080,7 @@ function poke() {
 }
 function setupUI() {
   const city = $("city"); CITIES.forEach((c, i) => { const o = document.createElement("option"); o.value = i; o.textContent = c.name; city.appendChild(o); });
-  city.addEventListener("change", () => { S.place = { ...CITIES[+city.value] }; updateAstro(); loadPrefs(); refreshLive(); });
+  city.addEventListener("change", () => { S.place = city.value === "here" && S.here ? { ...S.here } : { ...CITIES[+city.value] }; updateAstro(); loadPrefs(); refreshLive(); });
   $("weather").addEventListener("change", e => { S.weatherKind = e.target.value; });
   $("wind").addEventListener("input", e => { S.wind = +e.target.value; syncEnvUI(); });
   $("shift").addEventListener("input", e => { S.shiftH = +e.target.value; updateAstro(); syncEnvUI(); });
@@ -1109,11 +1110,28 @@ function setupUI() {
   } else $("moodNote").textContent += " この表示環境ではカメラを使えません。ファイルをローカルで開くと表情の読み取りが有効になります。";
   if (navigator.geolocation && policyAllows("geolocation")) {
     $("geoRow").hidden = false;
-    $("geoBtn").addEventListener("click", () => navigator.geolocation.getCurrentPosition(pos => {
-      S.place = { name: "現在地", lat: pos.coords.latitude, lon: pos.coords.longitude, tz: null };
-      const o = document.createElement("option"); o.value = "here"; o.textContent = "現在地"; o.selected = true; city.appendChild(o);
-      updateAstro(); loadPrefs(); refreshLive();
-    }, () => { $("geoBtn").textContent = "取得できませんでした"; }, { timeout: 10000, maximumAge: 600000 }));
+    const geoFail = err => {
+      const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
+      const msg = err && err.code === 1
+        ? (framed ? "この表示画面(Claude内のプレビューなど)では現在地を使えません。https://rimgo.github.io/utsuroi/ をChromeやSafariで直接開いてください。"
+                  : "位置情報の利用が許可されていません。アドレスバー左のアイコン(サイトの設定)で位置情報を「許可」にしてください。Macでは、システム設定 → プライバシーとセキュリティ → 位置情報サービス で、使っているブラウザもオンにしてください。")
+        : err && err.code === 3 ? "時間内に現在地を取得できませんでした。もう一度押すか、一覧から場所を選んでください。"
+        : "現在地を特定できませんでした。Wi-Fiをオンにしてもう一度押すか、一覧から場所を選んでください。";
+      $("geoBtn").textContent = "もう一度試す"; $("geoBtn").disabled = false; $("geoNote").textContent = msg; $("geoNote").hidden = false;
+    };
+    $("geoBtn").addEventListener("click", () => {
+      $("geoBtn").textContent = "取得中…"; $("geoBtn").disabled = true;
+      try {
+        navigator.geolocation.getCurrentPosition(pos => {
+          S.here = { name: "現在地", lat: pos.coords.latitude, lon: pos.coords.longitude, tz: null }; S.place = { ...S.here };
+          let o = city.querySelector('option[value="here"]');
+          if (!o) { o = document.createElement("option"); o.value = "here"; o.textContent = "現在地"; city.appendChild(o); }
+          o.selected = true; $("geoBtn").textContent = "現在地を更新"; $("geoBtn").disabled = false;
+          $("geoNote").textContent = "現在地の空で演奏しています。位置は約1km単位に丸め、天候の取得だけに使います。"; $("geoNote").hidden = false;
+          updateAstro(); loadPrefs(); refreshLive();
+        }, geoFail, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+      } catch (e) { geoFail({ code: 1 }); }
+    });
   }
   $("meters").innerHTML = PARAMS.map(([k, label]) => `<div class="meter"><span>${label}</span><div class="track"><div class="fill" id="m-${k}"></div></div><span id="mv-${k}">0</span></div>`).join("");
   ["pointermove", "pointerdown", "keydown"].forEach(ev => addEventListener(ev, poke, { passive: true }));
