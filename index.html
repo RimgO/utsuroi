@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>うつろい 無限アンビエント</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* 設計メモ: 画面全体が一枚の空。UIは空の上に浮かぶ薄い墨色のガラス板で、色は空から借りる。単一テーマ(常に暗い板) */
+:root {
+  color-scheme: dark;
+  --ink: #f3efe6;            /* 文字: 和紙の白 */
+  --ink-quiet: #b9bccb;      /* 補助文字 */
+  --plate: rgba(14, 18, 34, 0.62);   /* ガラス板 */
+  --plate-edge: rgba(243, 239, 230, 0.16);
+  --accent: #f2c38b;         /* 灯りの色(夕焼けの橙) */
+  --accent-ink: #1a1420;
+  --night: #05060f;          /* 描画前の地色 */
+  --font-display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --font-body: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--night); color: var(--ink);
+  font-family: var(--font-body); font-size: 14px; line-height: 1.6;
+  overflow: hidden;
+}
+canvas#sky { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.ui { transition: opacity 1.2s ease; }
+body.idle .ui { opacity: 0; pointer-events: none; }
+
+/* 左上: 題字と現在の状態 */
+.masthead { position: fixed; top: 20px; left: 24px; right: 24px; pointer-events: none; text-shadow: 0 1px 12px rgba(0,0,0,.45); }
+.masthead h1 { font-family: var(--font-display); font-weight: 600; font-size: 28px; letter-spacing: .28em; margin: 0; }
+.masthead p { margin: 4px 0 0; color: var(--ink); font-size: 13px; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+
+/* 中央: 再生開始 */
+.start {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
+}
+.start button {
+  width: 112px; height: 112px; border-radius: 50%;
+  border: 1px solid var(--plate-edge); background: var(--plate);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  font-family: var(--font-display); font-size: 20px; letter-spacing: .3em; padding-left: .3em;
+}
+.start button:hover { border-color: var(--accent); color: var(--accent); }
+.start span { font-size: 12px; color: var(--ink); text-shadow: 0 1px 10px rgba(0,0,0,.6); }
+body.playing .start { display: none; }
+
+/* 下端バー */
+.bar {
+  position: fixed; left: 16px; right: 16px; bottom: 16px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 10px 14px; border-radius: 14px;
+  background: var(--plate); border: 1px solid var(--plate-edge);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.bar .grow { flex: 1 1 40px; }
+.btn {
+  border: 1px solid var(--plate-edge); background: transparent; border-radius: 999px;
+  padding: 6px 14px; min-height: 36px; white-space: nowrap;
+}
+.btn:hover { border-color: var(--ink-quiet); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 700; min-width: 76px; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.flash, .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.bar select { background: rgba(0,0,0,.25); border: 1px solid var(--plate-edge); border-radius: 999px; padding: 6px 10px; min-height: 36px; color: var(--ink); }
+.vol { display: flex; align-items: center; gap: 8px; color: var(--ink-quiet); font-size: 12px; }
+input[type=range] { accent-color: var(--accent); width: 110px; }
+
+/* 設定パネル */
+.panel {
+  position: fixed; top: 16px; right: 16px; bottom: 84px; width: min(340px, calc(100% - 32px));
+  overflow-y: auto; padding: 16px; border-radius: 14px;
+  background: var(--plate); border: 1px solid var(--plate-edge);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  display: none; flex-direction: column; gap: 18px;
+}
+body.panel-open .panel { display: flex; }
+.panel h2 { font-family: var(--font-display); font-weight: 600; font-size: 15px; letter-spacing: .2em; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--plate-edge); }
+.panel section { display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.row label, .row .lab { color: var(--ink-quiet); font-size: 12px; flex: 0 0 auto; }
+.row select { background: rgba(0,0,0,.25); border: 1px solid var(--plate-edge); border-radius: 8px; padding: 5px 8px; min-width: 150px; }
+.row input[type=range] { flex: 1 1 auto; width: auto; min-width: 0; }
+.row output { font-variant-numeric: tabular-nums; font-size: 12px; min-width: 62px; text-align: right; }
+.note { color: var(--ink-quiet); font-size: 12px; margin: 0; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.check input { accent-color: var(--accent); width: 16px; height: 16px; }
+
+.moodwrap { display: flex; gap: 12px; align-items: stretch; }
+#pad { width: 150px; height: 150px; flex: 0 0 150px; border-radius: 10px; border: 1px solid var(--plate-edge); background: rgba(0,0,0,.22); cursor: crosshair; touch-action: none; }
+.moodside { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0; flex: 1; }
+.big { font-family: var(--font-display); font-size: 30px; line-height: 1; }
+.kv { font-size: 12px; color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
+#spark { width: 100%; height: 44px; display: block; }
+#camPreview { width: 96px; height: 72px; border-radius: 8px; object-fit: cover; transform: scaleX(-1); display: none; border: 1px solid var(--plate-edge); }
+body.cam-on #camPreview { display: block; }
+.camdot { display: none; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); }
+.camdot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+body.cam-on .camdot { display: inline-flex; }
+
+.meter { display: grid; grid-template-columns: 64px 1fr 40px; align-items: center; gap: 8px; font-size: 12px; }
+.meter .track { height: 6px; border-radius: 3px; background: rgba(243,239,230,.12); overflow: hidden; }
+.meter .fill { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width 1s linear; }
+.meter span:first-child { color: var(--ink-quiet); }
+.meter span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 560px) {
+  .masthead h1 { font-size: 22px; }
+  .panel { bottom: 136px; }
+  .vol input { width: 80px; }
+}
+@media (prefers-reduced-motion: reduce) { .ui { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="sky" aria-label="現在の時刻と天候から描いた空と湖の風景"></canvas>
+
+<header class="masthead ui">
+  <h1>うつろい</h1>
+  <p id="status">東京 --:-- 快晴</p>
+</header>
+
+<div class="start ui">
+  <button id="startBtn" type="button" aria-label="再生を始める">再生</button>
+  <span>押すと、いまの空に合わせた演奏が始まります</span>
+</div>
+
+<div class="bar ui" role="toolbar" aria-label="再生の操作">
+  <button class="btn primary" id="playBtn" type="button">再生</button>
+  <div class="vol"><label for="volume">音量</label><input id="volume" type="range" min="0" max="1" step="0.01" value="0.7"></div>
+  <div class="vol"><label for="goal">ねらい</label><select id="goal"><option value="relax">くつろぐ</option><option value="focus">集中する</option><option value="activate">活性化する</option></select></div>
+  <button class="btn" id="hpBtn" type="button" aria-pressed="true" title="いま見えている景色を奏でるハンドパンを入れる・切る">ハンドパン オン</button>
+  <button class="btn" id="likeBtn" type="button" title="いまの演奏の方向を保ちます">心地よい</button>
+  <button class="btn" id="changeBtn" type="button" title="演奏の方向を変えます">変えたい</button>
+  <span class="camdot">カメラ動作中</span>
+  <div class="grow"></div>
+  <button class="btn" id="panelBtn" type="button" aria-expanded="false" aria-controls="panel">設定</button>
+</div>
+
+<aside class="panel ui" id="panel" aria-label="設定">
+  <section>
+    <h2>環境</h2>
+    <div class="row"><label for="city">場所</label>
+      <select id="city"></select></div>
+    <div class="row" id="geoRow" hidden><span class="lab">現在地</span><button class="btn" id="geoBtn" type="button">現在地を使う</button></div>
+    <label class="check" id="liveRow" hidden><input type="checkbox" id="live"> 実際の天候を使う(Open-Meteo)</label>
+    <div class="row"><label for="weather">天候</label>
+      <select id="weather">
+        <option value="clear">快晴</option><option value="partly">晴れ時々曇り</option><option value="cloudy">曇り</option>
+        <option value="fog">霧</option><option value="rain">雨</option><option value="snow">雪</option><option value="storm">雷雨</option>
+      </select></div>
+    <div class="row"><label for="wind">風</label><input id="wind" type="range" min="0" max="15" step="0.5" value="2"><output id="windOut">2.0 m/s</output></div>
+    <div class="row"><label for="shift">時刻の早送り</label><input id="shift" type="range" min="0" max="24" step="0.25" value="0"><output id="shiftOut">現在</output></div>
+    <p class="note" id="envNote">太陽と月の位置は、選んだ場所の現在時刻から計算しています。</p>
+  </section>
+
+  <section>
+    <h2>聴き手</h2>
+    <div class="moodwrap">
+      <canvas id="pad" width="300" height="300" role="img" aria-label="気分パッド。右ほど快、上ほど活性が高い。タップしていまの気分を伝えます"></canvas>
+      <div class="moodside">
+        <div><div class="big" id="moodName">中立</div><div class="kv" id="moodKv">未入力</div></div>
+        <video id="camPreview" muted playsinline></video>
+        <button class="btn" id="camBtn" type="button" hidden>表情を読む</button>
+      </div>
+    </div>
+    <p class="note" id="moodNote">パッドをタップして、いまの気分を伝えてください。10分間、その気分に合わせて演奏を調整します。</p>
+    <p class="note" id="goalNote"></p>
+    <div class="row"><span class="lab">快適度の推移(直近10分)</span><output id="comfortOut">--</output></div>
+    <canvas id="spark" width="600" height="88" role="img" aria-label="快適度の推移"></canvas>
+  </section>
+
+  <section>
+    <h2>演奏の状態</h2>
+    <div class="row"><span class="lab">旋法と根音</span><output id="modeOut" style="min-width:0">--</output></div>
+    <div class="row"><span class="lab">ハンドパンの演奏</span><output id="hpOut" style="min-width:0">--</output></div>
+    <div id="meters"></div>
+    <p class="note">値は環境から決まる基準に、気分による補正と学習した好みを足したものです。数十秒かけてゆっくり動きます。</p>
+  </section>
+</aside>
+
+<script>
+"use strict";
+/* ================= 基本ユーティリティ ================= */
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const $ = id => document.getElementById(id);
+function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できない環境では何もしない */ } }
+};
+function policyAllows(feature) {
+  const fp = document.featurePolicy || document.permissionsPolicy;
+  try { return fp ? fp.allowsFeature(feature) : true; } catch { return true; }
+}
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ================= 状態 ================= */
+const CITIES = [
+  { name: "東京", lat: 35.68, lon: 139.77, tz: "Asia/Tokyo" },
+  { name: "札幌", lat: 43.06, lon: 141.35, tz: "Asia/Tokyo" },
+  { name: "金沢", lat: 36.56, lon: 136.66, tz: "Asia/Tokyo" },
+  { name: "那覇", lat: 26.21, lon: 127.68, tz: "Asia/Tokyo" },
+  { name: "レイキャビク", lat: 64.15, lon: -21.94, tz: "Atlantic/Reykjavik" },
+  { name: "ロンドン", lat: 51.51, lon: -0.13, tz: "Europe/London" },
+  { name: "ニューヨーク", lat: 40.71, lon: -74.01, tz: "America/New_York" },
+  { name: "ホノルル", lat: 21.31, lon: -157.86, tz: "Pacific/Honolulu" },
+  { name: "シドニー", lat: -33.87, lon: 151.21, tz: "Australia/Sydney" }
+];
+const WEATHER = {
+  clear:  { label: "快晴",         cloud: 0.05, precip: 0,   fog: 0,   snow: 0, storm: 0 },
+  partly: { label: "晴れ時々曇り", cloud: 0.4,  precip: 0,   fog: 0,   snow: 0, storm: 0 },
+  cloudy: { label: "曇り",         cloud: 0.9,  precip: 0,   fog: 0,   snow: 0, storm: 0 },
+  fog:    { label: "霧",           cloud: 0.7,  precip: 0,   fog: 1,   snow: 0, storm: 0 },
+  rain:   { label: "雨",           cloud: 0.95, precip: 0.6, fog: 0.15, snow: 0, storm: 0 },
+  snow:   { label: "雪",           cloud: 0.9,  precip: 0.5, fog: 0.1, snow: 1, storm: 0 },
+  storm:  { label: "雷雨",         cloud: 1,    precip: 1,   fog: 0.1, snow: 0, storm: 1 }
+};
+const PARAMS = [
+  ["brightness", "明るさ"], ["density", "密度"], ["warmth", "暖かさ"],
+  ["space", "空間"], ["register", "音域"], ["texture", "質感"], ["energy", "躍動"]
+];
+// ねらい: 目標とする活性度と、環境の基準値に足す補正
+const GOALS = {
+  relax:    { label: "くつろぐ",   arousal: 0.35, off: {}, energy: 0,
+              note: "穏やかな状態を目標に、変化の少ない演奏を保ちます。" },
+  focus:    { label: "集中する",   arousal: 0.5,  off: { density: 0.05, brightness: 0.05, space: -0.1 }, energy: 0.35,
+              note: "静かな脈動を加え、適度に冴えた状態を目標にします。" },
+  activate: { label: "活性化する", arousal: 0.7,  off: { density: 0.25, brightness: 0.2, register: 0.4, warmth: 0.3, space: -0.15 }, energy: 0.8,
+              note: "明るい旋法と高い音域、速めの脈動で、意識がはっきりした状態を目標にします。眠そうな表情が続くと、数分かけてさらに躍動を強めます。" }
+};
+const LEARN_KEYS = ["brightness", "density", "warmth", "space", "register"];
+const RULE_KEYS = [...LEARN_KEYS, "energy"];
+
+const S = {
+  playing: false, volume: 0.7, handpan: true, hpLast: "", goal: "relax", upSeconds: 0,
+  place: { ...CITIES[0] }, weatherKind: "clear", wind: 2, live: false, liveOk: false, temp: null,
+  shiftH: 0,
+  sun: { alt: 0, H: 0 }, moon: { phase: 0, alt: 0, H: 0 },
+  // 映像用になめらかに追従する値
+  vis: { cloud: 0.05, precip: 0, fog: 0, snow: 0, storm: 0, wind: 2 },
+  mood: { v: 0, a: 0.35, source: "none", until: 0 },
+  comfort: 0.5, comfortOverride: null, overrideUntil: 0, history: [],
+  sadSeconds: 0,
+  pEnv: {}, dRule: {}, dLearn: {}, target: {}, p: { brightness: 0.5, density: 0.4, warmth: 0.6, space: 0.5, register: 0, texture: 0.1, energy: 0 },
+  shimmer: 0.2,
+  learn: { dir: null, prevC: null, acc: 0, n: 0 }
+};
+LEARN_KEYS.forEach(k => { S.dRule[k] = 0; S.dLearn[k] = 0; }); S.dRule.energy = 0;
+const now = () => Date.now() + S.shiftH * 3600e3;
+
+/* ================= 天文計算(太陽高度・月齢) ================= */
+const RAD = Math.PI / 180;
+function sunPosition(ms, lat, lon) {
+  const d = ms / 86400000 + 2440587.5 - 2451545.0;
+  const g = (357.529 + 0.98560028 * d) * RAD;
+  const q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD;
+  const e = (23.439 - 0.00000036 * d) * RAD;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+  let H = ((gmst * 15 + lon) * RAD - ra) % (2 * Math.PI);
+  if (H > Math.PI) H -= 2 * Math.PI; if (H < -Math.PI) H += 2 * Math.PI;
+  return { alt: altitude(lat, dec, H), H, dec };
+}
+function altitude(lat, dec, H) {
+  return Math.asin(Math.sin(lat * RAD) * Math.sin(dec) + Math.cos(lat * RAD) * Math.cos(dec) * Math.cos(H)) / RAD;
+}
+function moonPosition(ms, lat, sun) {
+  const jd = ms / 86400000 + 2440587.5;
+  let phase = ((jd - 2451550.1) / 29.530588853) % 1; if (phase < 0) phase += 1;   // 0=新月, 0.5=満月
+  // 月の位置は簡易近似: 太陽から月齢ぶん東へ離れ、赤緯は満月で太陽と逆になる
+  let H = sun.H - phase * 2 * Math.PI; while (H < -Math.PI) H += 2 * Math.PI;
+  const dec = sun.dec * Math.cos(phase * 2 * Math.PI);
+  return { phase, H, alt: altitude(lat, dec, H) };
+}
+function updateAstro() {
+  const t = now();
+  S.sun = sunPosition(t, S.place.lat, S.place.lon);
+  S.moon = moonPosition(t, S.place.lat, S.sun);
+}
+
+/* ================= 環境 → 音楽パラメータの基準値 ================= */
+function envBaseline() {
+  const w = WEATHER[S.weatherKind], alt = S.sun.alt;
+  const day = smooth(-6, 20, alt);                       // 0=夜, 1=昼
+  const twilight = Math.exp(-Math.pow(alt / 8, 2));      // 地平線付近で1
+  const morning = S.sun.H < 0;
+  const rain = w.snow ? 0 : w.precip, snow = w.snow * w.precip * 2;
+  const starVis = smooth(-4, -12, alt) * (1 - w.cloud * 0.9);
+  S.pEnv = {
+    brightness: clamp(0.25 + 0.5 * day - 0.2 * w.cloud - 0.1 * rain + 0.05 * snow),
+    density: clamp(0.25 + 0.3 * day + (morning ? 0.06 : 0) * twilight - 0.15 * snow - 0.05 * w.fog),
+    warmth: clamp(lerp(0.25, 0.75, day) + twilight * (morning ? 0.15 : -0.1) - 0.15 * w.cloud - 0.1 * rain + (w.cloud < 0.2 ? 0.1 * day : 0)),
+    space: clamp(0.45 + 0.3 * w.fog + 0.2 * rain + 0.25 * snow + 0.1 * (1 - day)),
+    register: clamp(lerp(-0.6, 0.3, day) + 0.3 * snow, -1, 1),
+    texture: clamp(S.wind / 14 * 0.7 + rain * 0.6 + w.storm * 0.2)
+  };
+  const goal = GOALS[S.goal];
+  for (const k in goal.off) S.pEnv[k] = clamp(S.pEnv[k] + goal.off[k], k === "register" ? -1 : 0, 1);
+  S.pEnv.energy = goal.energy;
+  S.shimmer = clamp(starVis * 0.6 + snow * 0.5 + (w.cloud < 0.3 ? 0.25 * day : 0));
+}
+
+/* ================= 聴き手の状態と適応制御 ================= */
+function moodActive() { return S.mood.source !== "none"; }
+function moodName() {
+  if (!moodActive()) return "中立";
+  const { v, a } = S.mood;
+  if (Math.abs(v) < 0.15 && Math.abs(a - 0.35) < 0.15) return "中立";
+  if (v >= 0) return a > 0.5 ? "喜" : "楽";
+  return a > 0.5 ? "怒" : "哀";
+}
+function computeComfort() {
+  const t = Date.now();
+  if (S.comfortOverride !== null && t < S.overrideUntil) return S.comfortOverride;
+  S.comfortOverride = null;
+  if (!moodActive()) return 0.5;
+  return clamp(0.5 + 0.5 * S.mood.v - 0.4 * Math.abs(S.mood.a - GOALS[S.goal].arousal));
+}
+function ruleOffsets(dt) {
+  const z = { brightness: 0, density: 0, warmth: 0, space: 0, register: 0, energy: 0 };
+  if (moodActive()) {
+    const { v, a } = S.mood, neg = Math.max(0, -v), pos = Math.max(0, v);
+    const hi = Math.max(0, a - 0.35) / 0.65, lo = Math.max(0, 0.35 - a) / 0.35 * 0.6 + 0.4 * (a <= 0.5 ? 1 : 0);
+    const anger = neg * hi, sad = neg * lo * (a <= 0.5 ? 1 : 0), joy = pos * hi;
+    // 哀: まず寄り添い、4分かけて暖かさと明るさを戻す(同質の原理)
+    if (sad > 0.2) S.sadSeconds += dt; else S.sadSeconds = Math.max(0, S.sadSeconds - dt * 2);
+    const lead = clamp(S.sadSeconds / 240);
+    z.density += -0.3 * anger - 0.15 * sad + 0.1 * joy;
+    z.brightness += -0.25 * anger + sad * (-0.1 + 0.25 * lead) + 0.08 * joy;
+    z.register += -0.3 * anger;
+    z.space += 0.2 * anger + 0.1 * sad;
+    z.warmth += sad * (-0.2 + 0.35 * lead);
+    z.energy += -0.4 * anger - 0.2 * sad * (1 - lead);
+    // 集中・活性化: 活性度が目標に届かない状態が続いたら、3分かけて躍動を強める
+    const T = GOALS[S.goal].arousal, under = S.goal === "relax" ? 0 : Math.max(0, T - a) / T * (1 - 0.5 * neg);
+    if (under > 0.15) S.upSeconds += dt; else S.upSeconds = Math.max(0, S.upSeconds - dt * 2);
+    const up = clamp(S.upSeconds / 180);
+    z.brightness += 0.15 * under * up; z.density += 0.15 * under * up; z.energy += 0.2 * under * up;
+  } else { S.sadSeconds = 0; S.upSeconds = 0; }
+  // 急に変えない
+  RULE_KEYS.forEach(k => { S.dRule[k] += (z[k] - S.dRule[k]) * clamp(dt / 6); });
+}
+function randomDir() {
+  const d = {}; LEARN_KEYS.forEach(k => d[k] = 0);
+  const pick = () => LEARN_KEYS[Math.floor(Math.random() * LEARN_KEYS.length)];
+  d[pick()] = Math.random() < 0.5 ? 1 : -1;
+  if (Math.random() < 0.5) d[pick()] = Math.random() < 0.5 ? 1 : -1;
+  return d;
+}
+function stepLearn(dir, size) {
+  LEARN_KEYS.forEach(k => { S.dLearn[k] = clamp(S.dLearn[k] + dir[k] * size, -0.35, 0.35); });
+}
+// 30秒ごとの山登り探索
+function learnWindow() {
+  const L = S.learn; if (!L.n) return;
+  const c = L.acc / L.n; L.acc = 0; L.n = 0;
+  const measured = moodActive() || S.comfortOverride !== null;
+  if (!measured) { L.prevC = null; return; }
+  if (L.prevC !== null) {
+    if (c >= 0.65 && Math.abs(c - L.prevC) < 0.03) { /* 快適で安定: 動かさない */ }
+    else if (L.dir && c > L.prevC + 0.01) stepLearn(L.dir, 0.06);
+    else {
+      if (L.dir) stepLearn(L.dir, -0.06);
+      L.dir = randomDir(); stepLearn(L.dir, 0.06);
+    }
+  } else if (c < 0.65) { L.dir = randomDir(); stepLearn(L.dir, 0.06); }
+  L.prevC = c;
+}
+function daypart() { const a = S.sun.alt; return a < -6 ? "night" : a > 15 ? "day" : (S.sun.H < 0 ? "morning" : "evening"); }
+function feedback(good) {
+  const t = Date.now();
+  if (good) {
+    S.comfortOverride = 1; S.overrideUntil = t + 120e3;
+    const prefs = store.get("utsuroi.prefs", {}); prefs[daypart() + ":" + S.goal] = { ...S.dLearn }; store.set("utsuroi.prefs", prefs);
+  } else {
+    S.comfortOverride = 0; S.overrideUntil = t + 30e3;
+    if (S.learn.dir) stepLearn(S.learn.dir, -0.06);
+    S.learn.dir = randomDir(); stepLearn(S.learn.dir, 0.15); S.learn.prevC = 0;
+    engine.nudge();
+  }
+}
+function loadPrefs() {
+  const p = store.get("utsuroi.prefs", {})[daypart() + ":" + S.goal];
+  LEARN_KEYS.forEach(k => { S.dLearn[k] = 0; });
+  if (p) LEARN_KEYS.forEach(k => { if (typeof p[k] === "number") S.dLearn[k] = clamp(p[k], -0.35, 0.35); });
+}
+let lastCtl = performance.now(), winT = 0, histT = 0;
+function controlTick() {
+  const t = performance.now(), dt = Math.min(2, (t - lastCtl) / 1000); lastCtl = t;
+  // 気分パッドの有効期限
+  if (S.mood.source === "pad" && Date.now() > S.mood.until) { S.mood.source = "none"; S.mood.v = 0; S.mood.a = 0.35; }
+  envBaseline(); ruleOffsets(dt);
+  S.comfort = computeComfort();
+  S.learn.acc += S.comfort; S.learn.n++;
+  winT += dt; if (winT >= 30) { winT = 0; learnWindow(); }
+  histT += dt; if (histT >= 5) { histT = 0; S.history.push(moodActive() || S.comfortOverride !== null ? S.comfort : null); if (S.history.length > 120) S.history.shift(); }
+  for (const [k] of PARAMS) {
+    const lo = k === "register" ? -1 : 0;
+    const off = k === "texture" ? 0 : k === "energy" ? S.dRule.energy : clamp(S.dRule[k] + S.dLearn[k], -0.35, 0.35);
+    S.target[k] = clamp(S.pEnv[k] + off, lo, 1);
+    S.p[k] += (S.target[k] - S.p[k]) * clamp(dt / 12);
+  }
+  engine.apply();
+}
+
+/* ================= 生成音楽エンジン(Web Audio) ================= */
+const MODES = [
+  { name: "リディア",       scale: [0, 2, 4, 6, 7, 9, 11], bell: [0, 2, 4, 6, 9],  degrees: [0, 1, 4, 5] },
+  { name: "メジャー",       scale: [0, 2, 4, 5, 7, 9, 11], bell: [0, 2, 4, 7, 9],  degrees: [0, 3, 4, 5] },
+  { name: "ミクソリディア", scale: [0, 2, 4, 5, 7, 9, 10], bell: [0, 2, 4, 7, 10], degrees: [0, 3, 4, 6] },
+  { name: "ドリア",         scale: [0, 2, 3, 5, 7, 9, 10], bell: [0, 3, 5, 7, 9],  degrees: [0, 2, 3, 6] },
+  { name: "エオリア",       scale: [0, 2, 3, 5, 7, 8, 10], bell: [0, 3, 5, 7, 10], degrees: [0, 2, 5, 6] }
+];
+const NOTE = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+const expRand = mean => -Math.log(1 - Math.random() * 0.999) * mean;
+
+const engine = {
+  ctx: null, rootPc: 2, modeIdx: 1, degree: 0, bellIdx: 5,
+  onNote: null,
+  init() {
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
+    this.master = g(0);
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.25; comp.knee.value = 6;
+    this.master.connect(comp); comp.connect(ctx.destination);
+    this.dry = g(1); this.dry.connect(this.master);
+    // 残響: 減衰するノイズからインパルス応答を生成
+    const conv = ctx.createConvolver(), len = Math.floor(ctx.sampleRate * 5.5), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < len; i++) { const t = i / len; lp += ((Math.random() * 2 - 1) - lp) * lerp(0.9, 0.12, t); d[i] = lp * Math.pow(1 - t, 3.2); } }
+    conv.buffer = ir; this.send = g(1); this.wet = g(0.4);
+    this.send.connect(conv); conv.connect(this.wet); this.wet.connect(this.master);
+    // ディレイ
+    this.delayIn = g(1); const delay = ctx.createDelay(2); delay.delayTime.value = 0.63;
+    this.fb = g(0.35); const dlp = ctx.createBiquadFilter(); dlp.type = "lowpass"; dlp.frequency.value = 2200;
+    this.delayIn.connect(delay); delay.connect(dlp); dlp.connect(this.fb); this.fb.connect(delay);
+    const dOut = g(0.45); dlp.connect(dOut); dOut.connect(this.dry); dOut.connect(this.send);
+    // パッド
+    this.padFilter = ctx.createBiquadFilter(); this.padFilter.type = "lowpass"; this.padFilter.Q.value = 0.4;
+    this.padGain = g(0.5); this.padFilter.connect(this.padGain); this.padGain.connect(this.dry);
+    const padSend = g(0.8); this.padGain.connect(padSend); padSend.connect(this.send);
+    // ベル・シマー
+    this.bellGain = g(0.55); this.bellGain.connect(this.dry);
+    const bs = g(0.7); this.bellGain.connect(bs); bs.connect(this.send);
+    const bd = g(0.5); this.bellGain.connect(bd); bd.connect(this.delayIn);
+    this.shimGain = g(0.3); const ss = g(1); this.shimGain.connect(ss); ss.connect(this.send);
+    const sd = g(0.6); this.shimGain.connect(sd); sd.connect(this.delayIn);
+    const sdry = g(0.3); this.shimGain.connect(sdry); sdry.connect(this.dry);
+    // ハンドパン: 景色を奏でる独立したレイヤー
+    this.hpGain = g(0.75); this.hpGain.connect(this.dry);
+    const hs = g(0.7); this.hpGain.connect(hs); hs.connect(this.send);
+    const hd = g(0.25); this.hpGain.connect(hd); hd.connect(this.delayIn);
+    this.hpPos = 3;
+    // 脈動: 和音をなぞるシロフォン。躍動パラメータが上がると現れる
+    this.pulseFilter = ctx.createBiquadFilter(); this.pulseFilter.type = "lowpass"; this.pulseFilter.Q.value = 0.5;
+    this.pulseGain = g(0); this.pulseFilter.connect(this.pulseGain); this.pulseGain.connect(this.dry);
+    const ps = g(0.6); this.pulseGain.connect(ps); ps.connect(this.send);
+    this.pattern = [0, null, 2, null, 1, null, 3, 2]; this.pulseStep = 0;
+    // ドローン
+    this.droneFilter = ctx.createBiquadFilter(); this.droneFilter.type = "lowpass"; this.droneFilter.Q.value = 0.7; this.droneFilter.frequency.value = 220;
+    this.droneGain = g(0.42); this.droneFilter.connect(this.droneGain); this.droneGain.connect(this.dry);
+    const ds = g(0.35); this.droneGain.connect(ds); ds.connect(this.send);
+    this.droneOsc = [[0, -7, "sawtooth", 0.1], [0, 6, "sawtooth", 0.1], [-12, 0, "sine", 0.22], [7, 3, "sine", 0.05]].map(([semi, det, type, amp]) => {
+      const o = ctx.createOscillator(); o.type = type; o.detune.value = det; o.frequency.value = mtof(this.droneMidi() + semi);
+      const og = g(amp); o.connect(og); og.connect(this.droneFilter); o.start(); return { o, semi };
+    });
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.045; const lg = g(60); lfo.connect(lg); lg.connect(this.droneFilter.frequency); lfo.start();
+    // 質感(風・雨・遠雷): ピンク寄りのノイズ
+    const nlen = ctx.sampleRate * 4, nb = ctx.createBuffer(1, nlen, ctx.sampleRate), nd = nb.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0; for (let i = 0; i < nlen; i++) { const w = Math.random() * 2 - 1; b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; nd[i] = (b0 + b1 + b2 + w * 0.1848) * 0.2; }
+    this.noiseBuf = nb;
+    const noise = ctx.createBufferSource(); noise.buffer = nb; noise.loop = true; noise.start();
+    const wbp = ctx.createBiquadFilter(); wbp.type = "bandpass"; wbp.frequency.value = 420; wbp.Q.value = 0.7;
+    this.windGain = g(0); noise.connect(wbp); wbp.connect(this.windGain); this.windGain.connect(this.dry);
+    const wl = ctx.createOscillator(); wl.frequency.value = 0.07; const wlg = g(180); wl.connect(wlg); wlg.connect(wbp.frequency); wl.start();
+    const wl2 = ctx.createOscillator(); wl2.frequency.value = 0.11; this.windSwell = g(0); wl2.connect(this.windSwell); this.windSwell.connect(this.windGain.gain); wl2.start();
+    const rhp = ctx.createBiquadFilter(); rhp.type = "highpass"; rhp.frequency.value = 1800;
+    const rlp = ctx.createBiquadFilter(); rlp.type = "lowpass"; rlp.frequency.value = 9000;
+    this.rainGain = g(0); noise.connect(rhp); rhp.connect(rlp); rlp.connect(this.rainGain); this.rainGain.connect(this.dry);
+    const rs = g(0.25); this.rainGain.connect(rs); rs.connect(this.send);
+    const tlp = ctx.createBiquadFilter(); tlp.type = "lowpass"; tlp.frequency.value = 110;
+    this.thunderGain = g(0); noise.connect(tlp); tlp.connect(this.thunderGain); this.thunderGain.connect(this.dry); this.thunderGain.connect(this.send);
+    // スケジュール
+    const t = ctx.currentTime;
+    this.voices = [17.3, 23.9, 31.7, 41.3].map((period, i) => ({ period, next: t + 0.5 + i * 2.7 }));
+    this.nextBell = t + 6; this.nextShim = t + 9; this.nextChord = t + 50; this.nextRoot = t + 420; this.nextThunder = t + 25; this.nextPulse = t + 3; this.nextPhrase = t + 4;
+    this.apply();
+  },
+  droneMidi() { return 33 + ((this.rootPc + 3) % 12); },            // A1〜A♭2 の範囲
+  mode() { return MODES[this.modeIdx]; },
+  chordTones() {                                                     // 現在の和音(スケール上の3度堆積)
+    const sc = this.mode().scale, d = this.degree;
+    return [0, 2, 4, 6, 8].map(s => { const i = d + s; return sc[i % 7] + 12 * Math.floor(i / 7); });
+  },
+  apply() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, p = S.p, w = WEATHER[S.weatherKind], tc = 2;
+    this.padFilter.frequency.setTargetAtTime(300 * Math.pow(2, p.brightness * 4), t, tc);
+    this.droneFilter.frequency.setTargetAtTime(140 + 420 * p.brightness, t, tc);
+    this.wet.gain.setTargetAtTime(0.22 + 0.5 * p.space, t, tc);
+    this.fb.gain.setTargetAtTime(0.22 + 0.3 * p.space, t, tc);
+    this.droneGain.gain.setTargetAtTime(0.36 + 0.14 * w.storm + 0.08 * (1 - p.brightness), t, tc);
+    const rain = w.snow ? 0 : w.precip;
+    const wind = clamp(S.wind / 14) * 0.5 + w.storm * 0.12;
+    this.windGain.gain.setTargetAtTime(wind * 0.6, t, tc);
+    this.windSwell.gain.setTargetAtTime(wind * 0.25, t, tc);
+    this.rainGain.gain.setTargetAtTime(rain * 0.1, t, tc);
+    this.pulseGain.gain.setTargetAtTime(p.energy < 0.06 ? 0 : 0.22 + 0.38 * p.energy, t, tc);
+    this.pulseFilter.frequency.setTargetAtTime(3200 + 6000 * p.brightness, t, tc);
+    this.master.gain.setTargetAtTime(S.playing ? S.volume * 0.9 : 0, t, S.playing ? 1.5 : 0.8);
+  },
+  nudge() { if (this.ctx) { this.nextChord = this.ctx.currentTime; } },
+  changeChord(t) {
+    // 旋法は暖かさで決まり、和音の切り替え時にだけ変える
+    this.modeIdx = clamp(Math.round((1 - S.p.warmth) * 4), 0, 4);
+    const ds = this.mode().degrees.filter(d => d !== this.degree);
+    this.degree = Math.random() < 0.35 ? 0 : ds[Math.floor(Math.random() * ds.length)];
+    this.nextChord = t + 40 + Math.random() * 50;
+    // ハンドパン中央の低音(ディング)を、和音の変わり目に鳴らす
+    if (S.handpan && S.playing && this.hpGain && Math.random() < 0.6) {
+      const ding = this.hpNotes().ding;
+      this.handpanNote(ding, t + 0.15, 0.24, this.hpGain, 6.5); this.emit(t + 0.15, ding, 0.3, false);
+    }
+  },
+  changeRoot(t) {
+    this.rootPc = (this.rootPc + (Math.random() < 0.5 ? 7 : 5)) % 12; this.degree = 0;
+    this.droneOsc.forEach(({ o, semi }) => o.frequency.setTargetAtTime(mtof(this.droneMidi() + semi), t, 5));
+    this.nextRoot = t + 300 + Math.random() * 360;
+  },
+  padNote(midi, t, dur) {
+    const ctx = this.ctx, g = ctx.createGain(), a = dur * 0.35, r = dur * 0.45, peak = 0.085;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a);
+    g.gain.setValueAtTime(peak, t + dur - r); g.gain.linearRampToValueAtTime(0, t + dur);
+    g.connect(this.padFilter);
+    [["sawtooth", -6, 0.5], ["triangle", 5, 1]].forEach(([type, det, amp]) => {
+      const o = ctx.createOscillator(), og = ctx.createGain(); o.type = type; o.detune.value = det + (Math.random() * 4 - 2); o.frequency.value = mtof(midi); og.gain.value = amp;
+      o.connect(og); og.connect(g); o.start(t); o.stop(t + dur + 0.1);
+    });
+  },
+  bell(midi, t, vel, out, dur) {
+    const ctx = this.ctx, pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    if (pan.pan) pan.pan.value = Math.random() * 1.4 - 0.7; pan.connect(out);
+    const f = mtof(midi);
+    [[1, 1, 1], [2, 0.3, 0.6], [2.76, 0.16, 0.35], [5.4, 0.05, 0.2]].forEach(([ratio, amp, dm]) => {
+      if (f * ratio > 9000) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f * ratio;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vel * amp, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur * dm);
+      o.connect(g); g.connect(pan); o.start(t); o.stop(t + dur * dm + 0.05);
+    });
+  },
+  // シロフォン: 音板の部分音(基音・3倍・6倍に調律)と、マレットが当たる瞬間の短い打撃音を重ねる
+  pulseNote(midi, t, vel) {
+    const ctx = this.ctx, f = mtof(midi), out = ctx.createGain();
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = clamp((midi - 72) / 30, -0.5, 0.5) + (Math.random() * 0.2 - 0.1); out.connect(pan); pan.connect(this.pulseFilter); } else out.connect(this.pulseFilter);
+    out.gain.value = 0.42 * vel;
+    const ring = clamp(1.3 * Math.pow(440 / f, 0.55), 0.35, 1.6);      // 高い音板ほど早く減衰する
+    const hard = 0.55 + 0.45 * vel;                                    // 強く叩くほど上の部分音が出る
+    [[1, 1, 1], [3.0, 0.34 * hard, 0.28], [6.0, 0.13 * hard, 0.12], [9.4, 0.05 * hard, 0.06]].forEach(([ratio, amp, dm]) => {
+      const pf = f * ratio; if (pf > 12000) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = pf * (1 + (Math.random() - 0.5) * 0.002);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(amp, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + ring * dm + 0.02);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + ring * dm + 0.06);
+    });
+    // 共鳴管: 基音をわずかに遅れて膨らませ、木の胴鳴りを足す
+    const r = ctx.createOscillator(), rg = ctx.createGain(); r.frequency.value = f;
+    rg.gain.setValueAtTime(0.0001, t); rg.gain.exponentialRampToValueAtTime(0.3, t + 0.03); rg.gain.exponentialRampToValueAtTime(0.0001, t + ring * 1.25);
+    r.connect(rg); rg.connect(out); r.start(t); r.stop(t + ring * 1.25 + 0.05);
+    // マレットの打撃音
+    const n = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), ng = ctx.createGain(); n.buffer = this.noiseBuf;
+    bp.type = "bandpass"; bp.frequency.value = clamp(f * 3.5, 1800, 6500); bp.Q.value = 1.2;
+    ng.gain.setValueAtTime(0.5 * hard, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+    n.connect(bp); bp.connect(ng); ng.connect(out); n.start(t, Math.random() * 3, 0.04);
+  },
+  // ハンドパン: 基音・オクターブ・12度(1:2:3)に調律された音場を、わずかにずらしたモード対のうなりで揺らし、
+  // 手で叩く柔らかい打音と胴の空洞共鳴(ヘルムホルツ共鳴)を重ねる
+  handpanNote(midi, t, vel, out, dur) {
+    const ctx = this.ctx, f = mtof(midi), bus = ctx.createGain(); bus.gain.value = 0.85;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.2 - 0.6; bus.connect(pan); pan.connect(out); } else bus.connect(out);
+    const touch = 0.6 + 1.6 * vel;                                   // 強く叩くほど上のモードが出る
+    [[1, 1, 1], [2, 0.42 * touch, 0.7], [3, 0.26 * touch, 0.5], [4.02, 0.04 * touch, 0.22]].forEach(([ratio, amp, dm], i) => {
+      const pf = f * ratio; if (pf > 9000) return;
+      const beat = 0.35 + Math.random() * 0.9, end = t + dur * dm;
+      [[0, 0.62], [beat, 0.38]].forEach(([off, share]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = pf + off;
+        if (i === 0) { o.detune.setValueAtTime(7, t); o.detune.linearRampToValueAtTime(0, t + 0.14); }   // 叩いた直後のわずかな音程の落ち着き
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vel * amp * share, t + 0.009);
+        g.gain.exponentialRampToValueAtTime(0.0001, end);
+        o.connect(g); g.connect(bus); o.start(t); o.stop(end + 0.05);
+      });
+    });
+    // 胴の空洞共鳴: 低い音ほど強く鳴る
+    const h = ctx.createOscillator(), hg = ctx.createGain(); h.frequency.value = 87;
+    hg.gain.setValueAtTime(0.0001, t); hg.gain.exponentialRampToValueAtTime(vel * (midi < 62 ? 0.5 : 0.22), t + 0.02); hg.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    h.connect(hg); hg.connect(bus); h.start(t); h.stop(t + 0.65);
+    // 指が当たる音: 丸く短い
+    const n = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), ng = ctx.createGain(); n.buffer = this.noiseBuf;
+    lp.type = "lowpass"; lp.frequency.value = 1400; lp.Q.value = 0.8;
+    ng.gain.setValueAtTime(vel * 1.4, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    n.connect(lp); lp.connect(ng); ng.connect(bus); n.start(t, Math.random() * 3, 0.05);
+  },
+  hpNotes() {   // 中央の低音(ディング)と、そのまわりの8つの音場
+    const sc = this.mode().bell; let ding = 48 + this.rootPc; if (ding > 55) ding -= 12;
+    const notes = []; for (let k = 0; k < 8; k++) { let m = ding + 12 + sc[k % 5] + 12 * Math.floor(k / 5); if (m > 81) m -= 12; notes.push(m); }
+    return { ding, notes: notes.sort((x, y) => x - y) };
+  },
+  // いま画面に見えている景色(太陽の高さと向き、雲、雨、雪、風、霧、月、鳥)から、ひとつのフレーズを組み立てて叩く
+  scenePhrase(t, forced) {
+    const w = WEATHER[S.weatherKind], alt = S.sun.alt, day = smooth(-6, 20, alt), morning = S.sun.H < 0, rain = w.snow ? 0 : w.precip, wind = S.wind, r = Math.random;
+    const { ding, notes } = this.hpNotes(), N = notes.length;
+    const vel0 = lerp(0.13, 0.22, day) * (1 - 0.35 * w.cloud) * (1 - 0.4 * w.fog);            // 曇りや霧では柔らかく叩く
+    const sus = lerp(6, 3.8, day) * (w.snow ? 1.3 : 1), step = lerp(0.9, 0.4, day) * (1 + 0.5 * w.fog) / (1 + wind / 20);
+    let kind = forced;
+    if (!kind) {
+      if (w.storm && r() < 0.3) kind = "thunder";
+      else if (rain > 0.2 && r() < 0.45 + 0.3 * rain) kind = "rain";
+      else if (w.snow && r() < 0.7) kind = "snow";
+      else if (wind > 7 && r() < (wind - 5) / 14) kind = "wind";
+      else if (alt < -6) kind = "still";
+      else if (alt < 10) kind = morning ? "rise" : "fall";
+      else kind = r() < 0.4 ? (morning ? "rise" : "fall") : "drift";
+    }
+    const ev = [], add = (dt, i, v, d) => ev.push([dt, notes[clamp(Math.round(i), 0, N - 1)], v, d]);
+    let i = this.hpPos;
+    if (kind === "rise") { i = Math.floor(r() * 3); const n = 3 + Math.floor(r() * 3); for (let k = 0; k < n; k++) { add(k * step, i, vel0 * (0.8 + 0.25 * k / n), sus); i += 1 + (r() < 0.3 ? 1 : 0); } }
+    else if (kind === "fall") { i = N - 1 - Math.floor(r() * 3); const n = 3 + Math.floor(r() * 3); for (let k = 0; k < n; k++) { add(k * step * 1.1, i, vel0 * (1 - 0.3 * k / n), sus); i -= 1 + (r() < 0.3 ? 1 : 0); } }
+    else if (kind === "drift") { const n = 2 + Math.floor(r() * 3); let tt = 0; for (let k = 0; k < n; k++) { i = clamp(i + (Math.round((r() - 0.5) * 4) || 1), 0, N - 1); add(tt, i, vel0 * (0.8 + r() * 0.3), sus); tt += step * (0.8 + r() * 0.5); } }
+    else if (kind === "still") { ev.push([0, ding, vel0 * 1.3, sus * 1.2]); if (r() < 0.7) add(step * 2.2, 2 + Math.floor(r() * 2), vel0 * 0.8, sus); if (S.moon.alt > 5 && w.cloud < 0.4 && r() < 0.6) add(step * 4, 5 + Math.floor(r() * 3), vel0 * 0.6, sus); }
+    else if (kind === "rain") { const n = 4 + Math.floor(r() * 5 * (0.5 + rain)); let tt = 0; i = N - 1 - Math.floor(r() * 2); for (let k = 0; k < n; k++) { add(tt, i, vel0 * (0.45 + r() * 0.3), 1.6); tt += 0.11 + r() * 0.14; i -= r() < 0.7 ? 1 : -1; if (i < 2) i = N - 1 - Math.floor(r() * 3); } }
+    else if (kind === "snow") { add(0, N - 1 - Math.floor(r() * 3), vel0 * 0.6, sus * 1.2); if (r() < 0.4) add(2.5 + r() * 2, N - 2 - Math.floor(r() * 3), vel0 * 0.5, sus); }
+    else if (kind === "wind") { const n = 5 + Math.floor(r() * 3), dtw = clamp(0.16 - wind * 0.005, 0.08, 0.16), up = r() < 0.5; i = up ? 0 : N - 1; for (let k = 0; k < n; k++) { add(k * dtw, i, vel0 * (0.55 + 0.35 * Math.sin(Math.PI * k / (n - 1))), 2.5); i += up ? 1 : -1; } }
+    else if (kind === "flock") { let tt = 0; i = 3 + Math.floor(r() * 2); for (let q = 0; q < 2; q++) { for (let k = 0; k < 3; k++) { add(tt, i + k + q, vel0 * (0.6 + 0.1 * k), 2.2); tt += 0.13; } tt += 0.5; } }
+    else if (kind === "thunder") { ev.push([0, ding, 0.3, 7]); ev.push([0.05, ding + 7, 0.2, 6]); }
+    this.hpPos = clamp(Math.round(i), 0, N - 1);
+    for (const [dt, m, v, d] of ev) { const at = t + dt + r() * 0.015; this.handpanNote(m, at, v, this.hpGain, d); this.emit(at, m, v, false); }
+    S.hpLast = kind;
+    const fogSnow = 1 + 0.6 * w.fog + (w.snow ? 0.5 : 0);
+    return lerp(13, 6, day) * fogSnow * (0.7 + 0.6 * r()) * (kind === "rain" ? 0.6 : 1) + (ev.length ? ev[ev.length - 1][0] : 0);
+  },
+  sceneEvent(kind) {   // 画面で起きた出来事(鳥の群れなど)に応える
+    if (!this.ctx || !S.playing || !S.handpan) return;
+    const t = this.ctx.currentTime; this.scenePhrase(t + 2, kind); this.nextPhrase = Math.max(this.nextPhrase, t + 9);
+  },
+  shimmerNote(midi, t) {
+    const ctx = this.ctx, o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = mtof(midi);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + 4.5);
+    o.connect(g); g.connect(this.shimGain); o.start(t); o.stop(t + 4.6);
+  },
+  thunder(t) {
+    const g = this.thunderGain.gain; g.cancelScheduledValues(t); g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.5, t + 0.25); g.exponentialRampToValueAtTime(0.12, t + 1.2); g.exponentialRampToValueAtTime(0.0001, t + 5);
+  },
+  tick() {
+    if (!this.ctx || !S.playing) return;
+    const t = this.ctx.currentTime, horizon = t + 1.5, p = S.p;
+    if (t >= this.nextRoot) this.changeRoot(t);
+    if (t >= this.nextChord) this.changeChord(t);
+    const base = 48 + this.rootPc, oct = Math.round(p.register * 0.8) * 12;
+    // パッド: 互いに割り切れない周期で鳴る声部
+    this.voices.forEach((v, i) => {
+      while (v.next < horizon) {
+        const at = Math.max(v.next, t + 0.05);
+        if (Math.random() < 0.55 + 0.45 * p.density) {
+          const tones = this.chordTones(), tone = tones[(i + (Math.random() < 0.3 ? 1 : 0)) % tones.length];
+          this.padNote(base + tone + (i === 0 ? -12 : 0) + (p.register > 0.5 && i > 1 ? 12 : 0) + (p.register < -0.5 ? -12 : 0), at, v.period * (0.7 + Math.random() * 0.2));
+        }
+        v.next += v.period * (0.92 + Math.random() * 0.16);
+      }
+    });
+    // ベル: スケール上の重み付きランダムウォーク
+    while (this.nextBell < horizon) {
+      const at = Math.max(this.nextBell, t + 0.05), sc = this.mode().bell;
+      let step; do { step = Math.round((Math.random() - 0.5) * 5); } while (step === 0);
+      this.bellIdx = clamp(this.bellIdx + step, 0, 11);
+      if (this.bellIdx > 9 && Math.random() < 0.5) this.bellIdx -= 3;
+      if (this.bellIdx < 2 && Math.random() < 0.5) this.bellIdx += 3;
+      const midi = base + 12 + oct + sc[this.bellIdx % 5] + 12 * Math.floor(this.bellIdx / 5);
+      const vel = 0.1 + Math.random() * 0.14;
+      this.bell(midi, at, vel, this.bellGain, 4 + Math.random() * 3);
+      if (Math.random() < 0.25 * p.density) this.bell(midi + (sc[(this.bellIdx + 2) % 5] - sc[this.bellIdx % 5] + 12) % 12, at + 0.35 + Math.random() * 0.5, vel * 0.7, this.bellGain, 4);
+      this.emit(at, midi, vel, false);
+      this.nextBell += (0.6 + expRand(lerp(9, 2.4, p.density))) * (S.handpan ? 1.8 : 1);   // ハンドパンが鳴る間はベルを控える
+    }
+    // シマー
+    while (this.nextShim < horizon) {
+      const at = Math.max(this.nextShim, t + 0.05), sc = this.mode().bell;
+      if (Math.random() < S.shimmer * 1.4) {
+        const midi = base + 36 + sc[Math.floor(Math.random() * 5)] + (Math.random() < 0.3 ? 12 : 0);
+        this.shimmerNote(midi, at); this.emit(at, midi, 0.08, true);
+      }
+      this.nextShim += 1.2 + expRand(3.5);
+    }
+    // 脈動: 8分音符の型を少しずつ書き換えながら繰り返す(同じ型のまま続かない)
+    if (p.energy < 0.06) this.nextPulse = Math.max(this.nextPulse, t + 0.3);
+    else while (this.nextPulse < horizon) {
+      const at = Math.max(this.nextPulse, t + 0.05), i = this.pulseStep % 8, slot = this.pattern[i];
+      if (slot !== null && Math.random() < 0.55 + 0.45 * p.energy) {
+        const tones = this.chordTones();
+        this.pulseNote(base + 12 + tones[slot] + (p.register > 0.5 ? 12 : 0), at + Math.random() * 0.012, (i % 4 === 0 ? 1 : 0.55 + Math.random() * 0.15) * (0.5 + 0.5 * p.energy));
+      }
+      this.pulseStep++;
+      if (this.pulseStep % 16 === 0) {
+        const j = Math.floor(Math.random() * 8);
+        this.pattern[j] = Math.random() < 0.3 + 0.45 * p.energy ? Math.floor(Math.random() * 5) : null;
+        if (this.pattern[0] === null) this.pattern[0] = 0;
+      }
+      this.nextPulse += 60 / lerp(84, 116, p.energy) / 2;
+    }
+    // ハンドパン: 景色からフレーズを組み立てる
+    if (!S.handpan) this.nextPhrase = Math.max(this.nextPhrase, t + 2);
+    else if (t + 0.3 >= this.nextPhrase) this.nextPhrase = t + 0.3 + this.scenePhrase(t + 0.3);
+    // 遠雷
+    if (t >= this.nextThunder) {
+      if (WEATHER[S.weatherKind].storm) { this.thunder(t + 0.1); if (S.handpan) this.scenePhrase(t + 0.7, "thunder"); this.emit(t + 0.1, 0, 1, false, true); }
+      this.nextThunder = t + 18 + Math.random() * 35;
+    }
+  },
+  emit(at, midi, vel, shimmer, flash) {
+    if (!this.onNote) return;
+    setTimeout(() => this.onNote({ midi, vel, shimmer, flash }), Math.max(0, (at - this.ctx.currentTime) * 1000));
+  }
+};
+
+async function setPlaying(on) {
+  if (on && !engine.ctx) { try { engine.init(); } catch (e) { $("status").textContent = "この環境では音を再生できません"; return; } }
+  if (!engine.ctx) return;
+  S.playing = on;
+  if (on) { try { await engine.ctx.resume(); } catch { /* 再開できなければ次の操作で再試行 */ } }
+  engine.apply();
+  document.body.classList.toggle("playing", on);
+  $("playBtn").textContent = on ? "停止" : "再生";
+  if (!on) setTimeout(() => { if (!S.playing && engine.ctx) engine.ctx.suspend(); }, 4000);
+  poke();
+}
+
+/* ================= 背景映像(Canvas) ================= */
+const cv = $("sky"), c2 = cv.getContext("2d");
+let W = 0, Hh = 0, dpr = 1, horizonY = 0;
+const SKY_KEYS = [  // 太陽高度(度) → 空の上・中・下の色
+  [-18, "#05060f", "#0a1024", "#131a33"],
+  [-8,  "#0b1230", "#1b2450", "#3a3560"],
+  [-3,  "#1c2a5c", "#5a4a7a", "#e08a6a"],
+  [1,   "#3b5a9a", "#c98a8a", "#ffc27a"],
+  [8,   "#4f86c9", "#9fc3e6", "#f3dcb6"],
+  [25,  "#2f78c8", "#7fb5e8", "#cfe6f7"]
+].map(k => [k[0], hex(k[1]), hex(k[2]), hex(k[3])]);
+function skyColors(alt) {
+  let i = 0; while (i < SKY_KEYS.length - 2 && alt > SKY_KEYS[i + 1][0]) i++;
+  const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = clamp((alt - a[0]) / (b[0] - a[0]));
+  return [mix3(a[1], b[1], t), mix3(a[2], b[2], t), mix3(a[3], b[3], t)];
+}
+function weatherTint(col, v) {
+  const lum = 0.3 * col[0] + 0.59 * col[1] + 0.11 * col[2];
+  const grey = [lum * 0.92, lum * 0.95, lum * 1.0];
+  let out = mix3(col, grey, clamp(v.cloud * 0.75));
+  const dark = 1 - 0.3 * v.precip * (1 - v.snow) - 0.15 * v.storm;
+  return [out[0] * dark, out[1] * dark, out[2] * dark];
+}
+const rs = rng(20261129);
+const stars = Array.from({ length: 240 }, () => ({ x: rs(), y: Math.pow(rs(), 1.4), r: 0.4 + rs() * 1.1, ph: rs() * 6.28, sp: 0.4 + rs() * 1.6 }));
+const ridges = [0, 1, 2].map(i => ({ seed: [rs() * 10, rs() * 10, rs() * 10], amp: 0.11 - i * 0.028, base: 0.02 + i * 0.012, freq: 1.3 + i * 0.9 }));
+const clouds = Array.from({ length: 16 }, (_, i) => ({ x: rs() * 1.4 - 0.2, y: 0.08 + rs() * 0.5, s: 0.6 + rs() * 0.9, sp: 0.5 + rs(), blobs: Array.from({ length: 6 }, () => [rs() * 1.6 - 0.8, rs() * 0.36 - 0.18, 0.5 + rs() * 0.6]), order: i }));
+clouds.sort(() => rs() - 0.5).forEach((c, i) => c.order = i);
+let drops = [], ripples = [], flash = 0, flock = null, nextFlock = 25 + Math.random() * 15;
+const blob = document.createElement("canvas"); blob.width = blob.height = 128;
+(() => { const b = blob.getContext("2d"), g = b.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, "rgba(255,255,255,0.55)"); g.addColorStop(0.5, "rgba(255,255,255,0.22)"); g.addColorStop(1, "rgba(255,255,255,0)"); b.fillStyle = g; b.fillRect(0, 0, 128, 128); })();
+const tintCv = document.createElement("canvas"); tintCv.width = tintCv.height = 128; let tintKey = "";
+function tintedBlob(col) {
+  const key = col.map(v => (v / 8 | 0)).join(","); if (key === tintKey) return tintCv; tintKey = key;
+  const b = tintCv.getContext("2d"); b.globalCompositeOperation = "source-over"; b.clearRect(0, 0, 128, 128); b.drawImage(blob, 0, 0);
+  b.globalCompositeOperation = "source-in"; b.fillStyle = rgb(col); b.fillRect(0, 0, 128, 128); return tintCv;
+}
+const moonCv = document.createElement("canvas"); moonCv.width = moonCv.height = 96;
+function renderMoon(phase) {
+  const m = moonCv.getContext("2d"), r = 44; m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = "source-over"; m.clearRect(0, 0, 96, 96);
+  const waxing = phase < 0.5, ph = waxing ? phase : 1 - phase, k = Math.cos(ph * 2 * Math.PI);
+  m.translate(48, 48); if (!waxing) m.scale(-1, 1);
+  m.fillStyle = "rgba(180,190,215,0.10)"; m.beginPath(); m.arc(0, 0, r, 0, 6.2832); m.fill();     // 地球照
+  m.fillStyle = "#f4f0e2"; m.beginPath(); m.arc(0, 0, r, -Math.PI / 2, Math.PI / 2); m.fill();    // 右半分
+  if (k > 0) { m.globalCompositeOperation = "destination-out"; m.beginPath(); m.ellipse(0, 0, k * r, r, 0, 0, 6.2832); m.fill(); m.globalCompositeOperation = "destination-over"; m.fillStyle = "rgba(180,190,215,0.10)"; m.beginPath(); m.arc(0, 0, r, 0, 6.2832); m.fill(); }
+  else { m.beginPath(); m.ellipse(0, 0, -k * r, r, 0, 0, 6.2832); m.fill(); }
+}
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1); W = cv.clientWidth; Hh = cv.clientHeight;
+  cv.width = Math.max(1, W * dpr | 0); cv.height = Math.max(1, Hh * dpr | 0); horizonY = Hh * 0.74;
+}
+function bodyXY(H, alt) {  // 天体の画面位置。南を向いた視界として、東(午前)が左
+  return [W * (0.5 + 0.44 * Math.sin(H)), horizonY - (alt / 90) * horizonY * 0.92];
+}
+let lastFrame = performance.now(), curSky = null, moonPhaseDrawn = -1;
+function frame(tms) {
+  const dt = Math.min(0.1, (tms - lastFrame) / 1000); lastFrame = tms; const time = tms / 1000;
+  const w = WEATHER[S.weatherKind], v = S.vis, e = clamp(dt / 4);
+  v.cloud += (w.cloud - v.cloud) * e; v.precip += (w.precip - v.precip) * e; v.fog += (w.fog - v.fog) * e; v.snow += (w.snow - v.snow) * e; v.storm += (w.storm - v.storm) * e; v.wind += (S.wind - v.wind) * e;
+  const alt = S.sun.alt, target = skyColors(alt).map(col => weatherTint(col, v));
+  curSky = curSky ? curSky.map((col, i) => mix3(col, target[i], clamp(dt / 1.5))) : target;
+  const [top, mid, bot] = curSky;
+  c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // 空
+  let g = c2.createLinearGradient(0, 0, 0, horizonY); g.addColorStop(0, rgb(top)); g.addColorStop(0.6, rgb(mid)); g.addColorStop(1, rgb(bot));
+  c2.fillStyle = g; c2.fillRect(0, 0, W, horizonY + 1);
+  // 星
+  const starVis = smooth(-4, -12, alt) * (1 - v.cloud * 0.9);
+  if (starVis > 0.01) { c2.fillStyle = "#fff"; for (const s of stars) { c2.globalAlpha = starVis * (0.45 + 0.55 * Math.sin(time * s.sp + s.ph) ** 2) * (1 - s.y * 0.5); c2.beginPath(); c2.arc(s.x * W, s.y * horizonY * 0.95, s.r, 0, 6.2832); c2.fill(); } c2.globalAlpha = 1; }
+  // 太陽
+  const clear = 1 - v.cloud * 0.8;
+  if (alt > -8) {
+    const [sx, sy] = bodyXY(S.sun.H, alt), low = 1 - smooth(0, 25, alt), R = Math.max(W, Hh) * (0.28 + 0.25 * low);
+    const sc = mix3([255, 246, 225], [255, 170, 100], low);
+    g = c2.createRadialGradient(sx, sy, 0, sx, sy, R); g.addColorStop(0, rgb(sc, 0.75 * clear + 0.1)); g.addColorStop(0.12, rgb(sc, 0.32 * clear + 0.05)); g.addColorStop(1, rgb(sc, 0));
+    c2.fillStyle = g; c2.fillRect(0, 0, W, horizonY);
+    if (alt > -1 && clear > 0.25) { c2.fillStyle = rgb(mix3([255, 252, 240], [255, 205, 150], low), clear); c2.beginPath(); c2.arc(sx, sy, 15, 0, 6.2832); c2.fill(); }
+  }
+  // 月
+  if (S.moon.alt > -2 && alt < 12) {
+    if (Math.abs(S.moon.phase - moonPhaseDrawn) > 0.004) { renderMoon(S.moon.phase); moonPhaseDrawn = S.moon.phase; }
+    const [mx, my] = bodyXY(S.moon.H, S.moon.alt), ma = clear * (1 - smooth(-6, 12, alt) * 0.75);
+    g = c2.createRadialGradient(mx, my, 0, mx, my, 110); g.addColorStop(0, `rgba(220,228,255,${0.22 * ma})`); g.addColorStop(1, "rgba(220,228,255,0)");
+    c2.fillStyle = g; c2.fillRect(mx - 110, my - 110, 220, 220);
+    c2.globalAlpha = ma; c2.drawImage(moonCv, mx - 20, my - 20, 40, 40); c2.globalAlpha = 1;
+  }
+  // 雲
+  const day = smooth(-6, 10, alt), cloudCol = mix3(mix3([58, 64, 88], [250, 250, 252], day), bot, 0.35 * (1 - day * 0.5));
+  const cc = mix3(cloudCol, [120, 124, 134], v.precip * 0.5 * day), sprite = tintedBlob(cc), nShow = v.cloud * clouds.length;
+  for (const cl of clouds) {
+    cl.x += dt * (0.0015 + v.wind * 0.0016) * cl.sp * (reducedMotion ? 0.3 : 1); if (cl.x > 1.3) cl.x = -0.3;
+    const a = clamp(nShow - cl.order); if (a <= 0) continue;
+    c2.globalAlpha = a * (0.55 + 0.4 * v.cloud);
+    const size = W * 0.16 * cl.s + 60;
+    for (const [bx, by, bs] of cl.blobs) { const s2 = size * bs * 1.6; c2.drawImage(sprite, cl.x * W + bx * size - s2 / 2, cl.y * horizonY + by * size - s2 / 2, s2, s2 * 0.62); }
+  }
+  c2.globalAlpha = 1;
+  if (v.cloud > 0.6) { c2.fillStyle = rgb(cc, (v.cloud - 0.6) * 0.9); c2.fillRect(0, 0, W, horizonY); }
+  // 湖面
+  g = c2.createLinearGradient(0, horizonY, 0, Hh); g.addColorStop(0, rgb(mix3(bot, [12, 16, 30], 0.35))); g.addColorStop(1, rgb(mix3(top, [4, 6, 14], 0.55)));
+  c2.fillStyle = g; c2.fillRect(0, horizonY, W, Hh - horizonY);
+  if (alt > -6 || (S.moon.alt > 0 && clear > 0.3)) {  // 光の道
+    const useSun = alt > -6, [lx] = useSun ? bodyXY(S.sun.H, alt) : bodyXY(S.moon.H, S.moon.alt), la = (useSun ? 0.2 : 0.1) * clear;
+    c2.strokeStyle = useSun ? `rgba(255,214,160,${la})` : `rgba(220,228,255,${la})`; c2.lineWidth = 1.2;
+    for (let i = 0; i < 16; i++) { const y = horizonY + 6 + i * i * (Hh - horizonY) / 256, wv = (10 + i * 7) * (1 + 0.3 * Math.sin(time * 0.8 + i)); c2.beginPath(); c2.moveTo(lx - wv, y); c2.lineTo(lx + wv, y); c2.stroke(); }
+  }
+  // 音の波紋(湖面): 遠いほど小さく、扁平な楕円で広がる
+  for (const r of ripples) {
+    r.life += dt / r.dur; const depth = clamp((r.y - horizonY) / (Hh - horizonY)), sc = 0.22 + 0.78 * depth;
+    for (let k = 0; k < (r.shimmer ? 1 : 3); k++) {
+      const lf = r.life - k * 0.16; if (lf <= 0) continue;
+      const rx = (r.r0 + r.grow * lf) * sc, a = (1 - lf) ** 2 * r.alpha * (1 - k * 0.28);
+      c2.strokeStyle = `rgba(255,248,232,${a})`; c2.lineWidth = (r.shimmer ? 0.8 : 1.3) * (0.6 + 0.6 * depth);
+      c2.beginPath(); c2.ellipse(r.x, r.y, rx, rx * 0.24, 0, 0, 6.2832); c2.stroke();
+    }
+  }
+  ripples = ripples.filter(r => r.life < 1);
+  // 鳥の群れ: 約3分に一度、空を横切る
+  if (!flock && time >= nextFlock) {
+    nextFlock = time + 150 + Math.random() * 60;
+    if (alt > -6 && v.storm < 0.5) {
+      const dir = Math.random() < 0.5 ? 1 : -1, n = 3 + Math.floor(Math.random() * 5), far = 0.65 + Math.random() * 0.6;
+      flock = { dir, t0: time, dur: 26 + Math.random() * 10, y: horizonY * (0.14 + Math.random() * 0.36), far,
+        birds: Array.from({ length: n }, (_, i) => { const k = Math.ceil(i / 2), side = i % 2 ? 1 : -1; return { dx: -dir * k * (20 + Math.random() * 8), dy: side * k * (9 + Math.random() * 5) + (Math.random() - 0.5) * 6, ph: Math.random() * 6.28, sp: 6.5 + Math.random() * 2, s: 7 + Math.random() * 3 }; }) };
+      engine.sceneEvent("flock");
+    }
+  }
+  if (flock) {
+    const u = (time - flock.t0) / flock.dur, span = W + 260, lx = flock.dir > 0 ? -130 + span * u : W + 130 - span * u;
+    c2.strokeStyle = rgb(mix3(top, [14, 17, 28], 0.78), 0.85); c2.lineWidth = 1.5 * flock.far; c2.lineCap = "round"; c2.lineJoin = "round";
+    c2.beginPath();
+    for (const bd of flock.birds) {
+      const x = lx + bd.dx * flock.far, y = flock.y + bd.dy * flock.far + Math.sin(time * 0.5 + bd.ph) * 5 - u * 30, s2 = bd.s * flock.far;
+      const wing = reducedMotion ? 0.3 : Math.sin(time * bd.sp + bd.ph) * 0.8 + 0.15;   // 羽ばたき
+      c2.moveTo(x - s2, y - s2 * 0.55 * wing); c2.quadraticCurveTo(x - s2 * 0.45, y - s2 * 0.5 * wing - s2 * 0.12, x, y);
+      c2.quadraticCurveTo(x + s2 * 0.45, y - s2 * 0.5 * wing - s2 * 0.12, x + s2, y - s2 * 0.55 * wing);
+    }
+    c2.stroke(); c2.lineCap = "butt";
+    if (u >= 1) flock = null;
+  }
+  // 山の稜線(遠景3層)
+  ridges.forEach((rd, i) => {
+    c2.fillStyle = rgb(mix3(mix3(bot, mid, 0.5), [10, 13, 26], 0.42 + i * 0.22)); c2.beginPath(); c2.moveTo(0, horizonY + 2);
+    for (let x = 0; x <= W; x += 6) { const u = x / W * rd.freq; const n = Math.sin(u * 3.1 + rd.seed[0]) * 0.5 + Math.sin(u * 7.3 + rd.seed[1]) * 0.28 + Math.sin(u * 17.1 + rd.seed[2]) * 0.12; c2.lineTo(x, horizonY - (rd.base + rd.amp * (0.55 + 0.45 * n)) * Hh); }
+    c2.lineTo(W, horizonY + 2); c2.closePath(); c2.fill();
+  });
+  // 霧
+  if (v.fog > 0.02) { g = c2.createLinearGradient(0, horizonY * 0.3, 0, Hh); const fc = mix3([70, 76, 96], [232, 236, 240], day); g.addColorStop(0, rgb(fc, 0)); g.addColorStop(0.55, rgb(fc, 0.6 * v.fog)); g.addColorStop(1, rgb(fc, 0.5 * v.fog)); c2.fillStyle = g; c2.fillRect(0, 0, W, Hh); }
+  // 雨・雪
+  const want = Math.round(v.precip * (v.snow > 0.5 ? 170 : 260) * (reducedMotion ? 0.3 : 1) * Math.min(1.5, W / 900));
+  while (drops.length < want) drops.push({ x: Math.random() * 1.2 - 0.1, y: Math.random(), z: 0.4 + Math.random() * 0.6, ph: Math.random() * 6.28 });
+  if (drops.length > want) drops.length = want;
+  if (drops.length) {
+    const snow = v.snow > 0.5, slant = clamp(v.wind / 15) * 0.5;
+    c2.strokeStyle = `rgba(215,225,240,${0.28 + 0.2 * day})`; c2.fillStyle = `rgba(245,248,252,${0.75})`; c2.lineWidth = 1;
+    c2.beginPath();
+    for (const d of drops) {
+      if (snow) { d.y += dt * 0.07 * d.z; d.x += dt * (slant * 0.12 + 0.012 * Math.sin(time * 0.9 + d.ph)); }
+      else { d.y += dt * 1.25 * d.z; d.x += dt * slant * 0.5 * d.z; }
+      if (d.y > 1) { d.y = -0.03; d.x = Math.random() * 1.2 - 0.2; }
+      const x = d.x * W, y = d.y * Hh;
+      if (snow) { c2.moveTo(x + 1.6 * d.z, y); c2.arc(x, y, 1.6 * d.z, 0, 6.2832); }
+      else { c2.moveTo(x, y); c2.lineTo(x + slant * 16 * d.z, y + 16 * d.z); }
+    }
+    if (snow) c2.fill(); else c2.stroke();
+  }
+  // 雷光(弱く、連続させない)
+  if (flash > 0.005) { c2.fillStyle = `rgba(235,240,255,${flash * 0.16})`; c2.fillRect(0, 0, W, Hh); flash *= Math.pow(0.02, dt); }
+  requestAnimationFrame(frame);
+}
+engine.onNote = n => {
+  if (n.flash) { if (!reducedMotion) flash = 1; return; }
+  if (reducedMotion && n.shimmer) return;
+  if (ripples.length > 40) return;
+  const pitch = clamp((n.midi - 55) / 50), lake = Hh - horizonY;
+  ripples.push({ x: W * (0.08 + 0.84 * Math.random()), y: horizonY + lake * clamp(0.9 - 0.75 * pitch + (Math.random() - 0.5) * 0.2, 0.07, 0.95), r0: n.shimmer ? 2 : 5, grow: n.shimmer ? 45 : 110 + n.vel * 380, alpha: n.shimmer ? 0.4 : 0.5, dur: n.shimmer ? 3 : 6, life: 0, shimmer: n.shimmer });
+};
+
+/* ================= 天候の自動取得(使える環境のみ) ================= */
+const WMO = code => code === 0 ? "clear" : code <= 2 ? "partly" : code === 3 ? "cloudy" : code <= 48 ? "fog" : (code >= 71 && code <= 77) || code === 85 || code === 86 ? "snow" : code >= 95 ? "storm" : "rain";
+async function fetchWeather() {
+  const { lat, lon } = S.place, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation&wind_speed_unit=ms`;
+    const res = await fetch(url, { signal: ctl.signal }); if (!res.ok) throw new Error("http " + res.status);
+    const cur = (await res.json()).current;
+    return { kind: WMO(cur.weather_code), wind: cur.wind_speed_10m, temp: cur.temperature_2m };
+  } finally { clearTimeout(timer); }
+}
+async function refreshLive() {
+  if (!S.live) return;
+  try {
+    const wx = await fetchWeather();
+    S.weatherKind = wx.kind; S.wind = clamp(wx.wind, 0, 15); S.temp = wx.temp;
+    $("weather").value = S.weatherKind; $("wind").value = S.wind; syncEnvUI();
+  } catch { /* 取得できなければ直前の天候のまま続ける */ }
+}
+async function probeLive() {
+  try {
+    await fetchWeather(); S.liveOk = true; S.live = true;
+    $("liveRow").hidden = false; $("live").checked = true;
+    $("envNote").textContent = "太陽と月の位置は選んだ場所の現在時刻から計算しています。天候は10分ごとに更新します。";
+    refreshLive();
+  } catch {
+    S.liveOk = false;
+    $("envNote").textContent = "太陽と月の位置は、選んだ場所の現在時刻から計算しています。この表示環境では天候を自動取得できないため、天候は手で選びます。";
+  }
+}
+
+/* ================= 表情の読み取り(カメラが使える環境のみ) ================= */
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const cam = { on: false, stream: null, landmarker: null, timer: null, base: null, baseN: 0, started: 0, lastSeen: 0 };
+async function startCamera() {
+  const btn = $("camBtn"); btn.disabled = true; btn.textContent = "準備中…";
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: "user" }, audio: false });
+    const video = $("camPreview"); video.srcObject = cam.stream; await video.play();
+    if (!cam.landmarker) {
+      const vision = await import(MP + "/vision_bundle.mjs");
+      const files = await vision.FilesetResolver.forVisionTasks(MP + "/wasm");
+      cam.landmarker = await vision.FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MP_MODEL }, outputFaceBlendshapes: true, runningMode: "VIDEO", numFaces: 1 });
+    }
+    cam.on = true; cam.base = { v: 0, a: 0 }; cam.baseN = 0; cam.started = performance.now(); cam.lastSeen = performance.now();
+    S.mood.source = "camera"; document.body.classList.add("cam-on");
+    cam.timer = setInterval(readFace, 200);
+    btn.textContent = "カメラを止める";
+    $("moodNote").textContent = "最初の30秒で、ふだんの表情を基準として覚えます。映像は端末の中だけで解析し、保存も送信もしません。";
+  } catch (e) {
+    stopCamera(); btn.textContent = "表情を読む";
+    $("moodNote").textContent = "カメラを使えませんでした。ブラウザの許可設定と通信状態を確認してください。気分パッドは引き続き使えます。";
+  }
+  btn.disabled = false;
+}
+function stopCamera() {
+  clearInterval(cam.timer); cam.on = false;
+  if (cam.stream) cam.stream.getTracks().forEach(t => t.stop()); cam.stream = null;
+  document.body.classList.remove("cam-on");
+  if (S.mood.source === "camera") { S.mood.source = "none"; S.mood.v = 0; S.mood.a = 0.35; }
+  $("camBtn").textContent = "表情を読む";
+}
+function readFace() {
+  const video = $("camPreview"); if (!cam.on || video.readyState < 2) return;
+  let res; try { res = cam.landmarker.detectForVideo(video, performance.now()); } catch { return; }
+  const cats = res.faceBlendshapes && res.faceBlendshapes[0] && res.faceBlendshapes[0].categories, t = performance.now();
+  if (!cats) {  // 顔が見えない間は値を保ち、ゆっくり中立へ戻す
+    if (t - cam.lastSeen > 5000) { S.mood.v *= 0.99; S.mood.a += (0.35 - S.mood.a) * 0.01; }
+    return;
+  }
+  cam.lastSeen = t;
+  const b = {}; for (const c of cats) b[c.categoryName] = c.score;
+  const avg = (l, r) => ((b[l] || 0) + (b[r] || 0)) / 2;
+  const smile = avg("mouthSmileLeft", "mouthSmileRight"), frown = avg("mouthFrownLeft", "mouthFrownRight"), browDown = avg("browDownLeft", "browDownRight");
+  const eyeWide = avg("eyeWideLeft", "eyeWideRight"), jaw = b.jawOpen || 0, browUp = b.browInnerUp || 0;
+  const rawV = 1.6 * smile - 1.4 * frown - 1.0 * browDown;
+  const rawA = 0.9 * eyeWide + 0.5 * jaw + 0.6 * browDown + 0.4 * browUp + 0.3 * smile;
+  if (t - cam.started < 30000) { cam.baseN++; cam.base.v += (rawV - cam.base.v) / cam.baseN; cam.base.a += (rawA - cam.base.a) / cam.baseN; }
+  const v = clamp((rawV - cam.base.v) * 1.5, -1, 1), a = clamp(0.35 + (rawA - cam.base.a) * 1.2);
+  const k = 0.2 / 8;  // 時定数およそ8秒
+  S.mood.v += (v - S.mood.v) * k; S.mood.a += (a - S.mood.a) * k;
+}
+
+/* ================= UI ================= */
+const fmtTime = tz => { try { return new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: tz || undefined }).format(new Date(now())); } catch { return ""; } };
+function syncEnvUI() {
+  $("windOut").textContent = S.wind.toFixed(1) + " m/s";
+  $("shiftOut").textContent = S.shiftH ? "+" + S.shiftH.toFixed(2).replace(/\.?0+$/, "") + " 時間" : "現在";
+  $("weather").disabled = S.live; $("wind").disabled = S.live;
+}
+function drawPad() {
+  const p = $("pad"), x = p.getContext("2d"), n = 300; x.clearRect(0, 0, n, n);
+  x.strokeStyle = "rgba(243,239,230,0.18)"; x.lineWidth = 1; x.beginPath(); x.moveTo(n / 2, 0); x.lineTo(n / 2, n); x.moveTo(0, n / 2); x.lineTo(n, n / 2); x.stroke();
+  x.fillStyle = "rgba(243,239,230,0.6)"; x.font = "600 34px 'Shippori Mincho', serif"; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText("怒", 75, 75); x.fillText("喜", 225, 75); x.fillText("哀", 75, 225); x.fillText("楽", 225, 225);
+  x.font = "20px 'Zen Kaku Gothic New', sans-serif"; x.fillStyle = "rgba(185,188,203,0.9)";
+  x.fillText("活発", n / 2, 16); x.fillText("静か", n / 2, n - 16);
+  x.textAlign = "left"; x.fillText("不快", 6, n / 2 - 16); x.textAlign = "right"; x.fillText("快", n - 6, n / 2 - 16);
+  const ty = (1 - GOALS[S.goal].arousal) * n;  // ねらいの活性度
+  x.strokeStyle = "rgba(242,195,139,0.55)"; x.lineWidth = 2; x.setLineDash([6, 8]); x.beginPath(); x.moveTo(0, ty); x.lineTo(n, ty); x.stroke(); x.setLineDash([]);
+  x.textAlign = "right"; x.fillStyle = "rgba(242,195,139,0.9)"; x.fillText("目標", n - 6, ty + 18); x.textAlign = "center";
+  if (moodActive()) { const px = (S.mood.v + 1) / 2 * n, py = (1 - S.mood.a) * n; x.fillStyle = "#f2c38b"; x.beginPath(); x.arc(px, py, 11, 0, 6.2832); x.fill(); x.strokeStyle = "rgba(242,195,139,0.4)"; x.lineWidth = 8; x.stroke(); }
+}
+function drawSpark() {
+  const s = $("spark"), x = s.getContext("2d"), w = 600, h = 88; x.clearRect(0, 0, w, h);
+  x.strokeStyle = "rgba(243,239,230,0.14)"; x.lineWidth = 1; x.setLineDash([4, 6]); x.beginPath(); const y65 = h - 6 - 0.65 * (h - 12); x.moveTo(0, y65); x.lineTo(w, y65); x.stroke(); x.setLineDash([]);
+  const pts = S.history, n = 120; x.strokeStyle = "#f2c38b"; x.lineWidth = 3; x.lineJoin = "round"; x.beginPath(); let pen = false, last = null;
+  pts.forEach((c, i) => { if (c === null) { pen = false; return; } const px = (n - pts.length + i) / (n - 1) * w, py = h - 6 - c * (h - 12); pen ? x.lineTo(px, py) : x.moveTo(px, py); pen = true; last = [px, py]; });
+  x.stroke(); if (last) { x.fillStyle = "#f2c38b"; x.beginPath(); x.arc(Math.min(w - 6, last[0]), last[1], 6, 0, 6.2832); x.fill(); }
+}
+function uiTick() {
+  const wl = WEATHER[S.weatherKind].label, temp = S.live && S.temp !== null ? ` ${Math.round(S.temp)}℃` : "";
+  const mn = moodName(), alt = S.sun.alt;
+  $("status").textContent = `${S.place.name} ${fmtTime(S.place.tz)} ${wl}${temp} 太陽高度 ${alt >= 0 ? "+" : "−"}${Math.abs(alt).toFixed(0)}°${moodActive() ? " 気分 " + mn : ""}`;
+  $("moodName").textContent = mn;
+  $("moodKv").textContent = moodActive() ? `快 ${S.mood.v >= 0 ? "+" : "−"}${Math.abs(S.mood.v).toFixed(2)} 活性 ${S.mood.a.toFixed(2)}${S.mood.source === "camera" ? "(表情)" : "(パッド)"}` : "未入力";
+  const measured = moodActive() || S.comfortOverride !== null;
+  $("comfortOut").textContent = measured ? S.comfort.toFixed(2) : "未計測";
+  $("hpOut").textContent = !S.handpan ? "オフ" : ({ rise: "昇る旋律(昇る日)", fall: "降りる旋律(傾く日)", drift: "漂う旋律(昼の空)", still: "低い一打と余韻(夜)", rain: "雨だれ", snow: "雪のひとひら", wind: "風のひと掃き", flock: "鳥の羽ばたき", thunder: "遠雷の低音" })[S.hpLast] || "待機中";
+  $("modeOut").textContent = `${NOTE[engine.rootPc]} ${engine.mode().name}`;
+  for (const [k] of PARAMS) {
+    const val = S.p[k], pct = k === "register" ? (val + 1) / 2 : val;
+    $("m-" + k).style.width = (pct * 100).toFixed(1) + "%"; $("mv-" + k).textContent = (k === "register" && val >= 0 ? "+" : "") + val.toFixed(2);
+  }
+  drawPad(); drawSpark();
+}
+let idleTimer = null;
+function poke() {
+  document.body.classList.remove("idle"); clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (S.playing && !document.body.classList.contains("panel-open")) document.body.classList.add("idle"); }, 10000);
+}
+function setupUI() {
+  const city = $("city"); CITIES.forEach((c, i) => { const o = document.createElement("option"); o.value = i; o.textContent = c.name; city.appendChild(o); });
+  city.addEventListener("change", () => { S.place = { ...CITIES[+city.value] }; updateAstro(); loadPrefs(); refreshLive(); });
+  $("weather").addEventListener("change", e => { S.weatherKind = e.target.value; });
+  $("wind").addEventListener("input", e => { S.wind = +e.target.value; syncEnvUI(); });
+  $("shift").addEventListener("input", e => { S.shiftH = +e.target.value; updateAstro(); syncEnvUI(); });
+  $("live").addEventListener("change", e => { S.live = e.target.checked; syncEnvUI(); refreshLive(); });
+  $("volume").addEventListener("input", e => { S.volume = +e.target.value; engine.apply(); store.set("utsuroi.volume", S.volume); });
+  const setGoal = (gk, save) => { S.goal = GOALS[gk] ? gk : "relax"; $("goal").value = S.goal; $("goalNote").textContent = "ねらい「" + GOALS[S.goal].label + "」: " + GOALS[S.goal].note; S.learn.dir = null; S.learn.prevC = null; S.upSeconds = 0; loadPrefs(); if (save) { store.set("utsuroi.goal", S.goal); engine.nudge(); } drawPad(); };
+  $("goal").addEventListener("change", e => setGoal(e.target.value, true));
+  setGoal(store.get("utsuroi.goal", "relax"), false);
+  const setHp = (on, save) => { S.handpan = !!on; const b = $("hpBtn"); b.setAttribute("aria-pressed", S.handpan); b.textContent = S.handpan ? "ハンドパン オン" : "ハンドパン オフ"; if (save) store.set("utsuroi.handpan", S.handpan); };
+  $("hpBtn").addEventListener("click", () => setHp(!S.handpan, true));
+  setHp(store.get("utsuroi.handpan", true), false);
+  $("startBtn").addEventListener("click", () => setPlaying(true));
+  $("playBtn").addEventListener("click", () => setPlaying(!S.playing));
+  const flashBtn = b => { b.classList.add("flash"); setTimeout(() => b.classList.remove("flash"), 1200); };
+  $("likeBtn").addEventListener("click", e => { feedback(true); flashBtn(e.currentTarget); });
+  $("changeBtn").addEventListener("click", e => { feedback(false); flashBtn(e.currentTarget); });
+  $("panelBtn").addEventListener("click", () => { const open = document.body.classList.toggle("panel-open"); $("panelBtn").setAttribute("aria-expanded", open); $("panelBtn").textContent = open ? "閉じる" : "設定"; });
+  const pad = $("pad"), setMood = ev => { const r = pad.getBoundingClientRect(); S.mood.v = clamp((ev.clientX - r.left) / r.width * 2 - 1, -1, 1); S.mood.a = clamp(1 - (ev.clientY - r.top) / r.height); if (S.mood.source !== "camera") { S.mood.source = "pad"; S.mood.until = Date.now() + 600e3; } drawPad(); };
+  pad.addEventListener("pointerdown", ev => { pad.setPointerCapture(ev.pointerId); setMood(ev); });
+  pad.addEventListener("pointermove", ev => { if (ev.buttons) setMood(ev); });
+  // センサーは、表示環境が許す場合だけボタンを出す
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && policyAllows("camera")) {
+    $("camBtn").hidden = false; $("camBtn").addEventListener("click", () => cam.on ? stopCamera() : startCamera());
+  } else $("moodNote").textContent += " この表示環境ではカメラを使えません。ファイルをローカルで開くと表情の読み取りが有効になります。";
+  if (navigator.geolocation && policyAllows("geolocation")) {
+    $("geoRow").hidden = false;
+    $("geoBtn").addEventListener("click", () => navigator.geolocation.getCurrentPosition(pos => {
+      S.place = { name: "現在地", lat: pos.coords.latitude, lon: pos.coords.longitude, tz: null };
+      const o = document.createElement("option"); o.value = "here"; o.textContent = "現在地"; o.selected = true; city.appendChild(o);
+      updateAstro(); loadPrefs(); refreshLive();
+    }, () => { $("geoBtn").textContent = "取得できませんでした"; }, { timeout: 10000, maximumAge: 600000 }));
+  }
+  $("meters").innerHTML = PARAMS.map(([k, label]) => `<div class="meter"><span>${label}</span><div class="track"><div class="fill" id="m-${k}"></div></div><span id="mv-${k}">0</span></div>`).join("");
+  ["pointermove", "pointerdown", "keydown"].forEach(ev => addEventListener(ev, poke, { passive: true }));
+  addEventListener("keydown", ev => { if (ev.code === "Space" && !/^(INPUT|SELECT|BUTTON)$/.test(ev.target.tagName)) { ev.preventDefault(); setPlaying(!S.playing); } });
+  addEventListener("resize", resize);
+  if (innerWidth >= 900) $("panelBtn").click();
+  S.volume = clamp(store.get("utsuroi.volume", 0.7)); $("volume").value = S.volume;
+}
+
+/* ================= 起動 ================= */
+setupUI(); resize(); updateAstro(); envBaseline(); loadPrefs();
+for (const [k] of PARAMS) S.p[k] = S.pEnv[k];
+engine.modeIdx = clamp(Math.round((1 - S.p.warmth) * 4), 0, 4);
+syncEnvUI(); uiTick();
+requestAnimationFrame(frame);
+setInterval(controlTick, 250);
+setInterval(() => engine.tick(), 200);
+setInterval(uiTick, 1000);
+setInterval(updateAstro, 20000);
+setInterval(refreshLive, 600e3);
+probeLive();
+</script>
+</body>
+</html>
