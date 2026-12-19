@@ -796,6 +796,8 @@ const stars = Array.from({ length: 240 }, () => ({ x: rs(), y: Math.pow(rs(), 1.
 const ridges = [0, 1, 2].map(i => ({ seed: [rs() * 10, rs() * 10, rs() * 10], amp: 0.11 - i * 0.028, base: 0.02 + i * 0.012, freq: 1.3 + i * 0.9 }));
 const clouds = Array.from({ length: 16 }, (_, i) => ({ x: rs() * 1.4 - 0.2, y: 0.08 + rs() * 0.5, s: 0.6 + rs() * 0.9, sp: 0.5 + rs(), blobs: Array.from({ length: 6 }, () => [rs() * 1.6 - 0.8, rs() * 0.36 - 0.18, 0.5 + rs() * 0.6]), order: i }));
 clouds.sort(() => rs() - 0.5).forEach((c, i) => c.order = i);
+const reeds = [];
+for (let i = 0; i < 46; i++) { const left = i < 32, x = left ? rs() * 0.3 : 0.83 + rs() * 0.17; reeds.push({ x, side: left ? -1 : 1, h: 0.05 + rs() * (left ? 0.11 : 0.07), w: 1 + rs() * 1.6, sp: 0.6 + rs() * 0.9, ph: rs() * 6.28, flex: 0.06 + rs() * 0.12, head: rs() < 0.45 }); }
 let drops = [], ripples = [], flash = 0, flock = null, nextFlock = 25 + Math.random() * 15;
 const blob = document.createElement("canvas"); blob.width = blob.height = 128;
 (() => { const b = blob.getContext("2d"), g = b.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, "rgba(255,255,255,0.55)"); g.addColorStop(0.5, "rgba(255,255,255,0.22)"); g.addColorStop(1, "rgba(255,255,255,0)"); b.fillStyle = g; b.fillRect(0, 0, 128, 128); })();
@@ -822,7 +824,10 @@ function resize() {
 function bodyXY(H, alt) {  // 天体の画面位置。南を向いた視界として、東(午前)が左
   return [W * (0.5 + 0.44 * Math.sin(H)), horizonY - (alt / 90) * horizonY * 0.92];
 }
-let lastFrame = performance.now(), curSky = null, moonPhaseDrawn = -1;
+let lastFrame = performance.now(), curSky = null, moonPhaseDrawn = -1, vignette = null, reflCv = null, reflCtx = null;
+const grainPat = (() => { const gc = document.createElement("canvas"); gc.width = gc.height = 128; const x = gc.getContext("2d"), im = x.createImageData(128, 128), rg = rng(7);
+  for (let i = 0; i < im.data.length; i += 4) { const v = 96 + rg() * 64 | 0; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  x.putImageData(im, 0, 0); return c2.createPattern(gc, "repeat"); })();
 function frame(tms) {
   const dt = Math.min(0.1, (tms - lastFrame) / 1000); lastFrame = tms; const time = tms / 1000;
   const w = WEATHER[S.weatherKind], v = S.vis, e = clamp(dt / 4);
@@ -845,11 +850,18 @@ function frame(tms) {
     g = c2.createRadialGradient(sx, sy, 0, sx, sy, R); g.addColorStop(0, rgb(sc, 0.75 * clear + 0.1)); g.addColorStop(0.12, rgb(sc, 0.32 * clear + 0.05)); g.addColorStop(1, rgb(sc, 0));
     c2.fillStyle = g; c2.fillRect(0, 0, W, horizonY);
     if (alt > -1 && clear > 0.25) { c2.fillStyle = rgb(mix3([255, 252, 240], [255, 205, 150], low), clear); c2.beginPath(); c2.arc(sx, sy, 15, 0, 6.2832); c2.fill(); }
+    const rays = clamp((1 - Math.abs(alt - 5) / 12)) * clamp(clear * 1.4 - 0.2);   // 低い日差しの光の筋
+    if (rays > 0.02 && !reducedMotion) { c2.save(); c2.globalCompositeOperation = "lighter";
+      const rg = c2.createRadialGradient(sx, sy, 0, sx, sy, Math.max(W, Hh) * 0.75); rg.addColorStop(0, rgb(sc, 0.05 * rays)); rg.addColorStop(0.5, rgb(sc, 0.018 * rays)); rg.addColorStop(1, rgb(sc, 0)); c2.fillStyle = rg;
+      for (let i = 0; i < 7; i++) { const a0 = Math.PI * (0.12 + i * 0.125) + Math.sin(time * 0.05 + i) * 0.03, spread = 0.025 + 0.02 * Math.sin(i * 2.3) ** 2, len = Math.max(W, Hh) * 1.2;
+        c2.beginPath(); c2.moveTo(sx, sy); c2.lineTo(sx + Math.cos(Math.PI + a0 - spread) * len, sy + Math.sin(Math.PI + a0 - spread) * len); c2.lineTo(sx + Math.cos(Math.PI + a0 + spread) * len, sy + Math.sin(Math.PI + a0 + spread) * len); c2.closePath(); c2.fill(); }
+      c2.restore(); }
   }
   // 月
   if (S.moon.alt > -2 && alt < 12) {
     if (Math.abs(S.moon.phase - moonPhaseDrawn) > 0.004) { renderMoon(S.moon.phase); moonPhaseDrawn = S.moon.phase; }
-    const [mx, my] = bodyXY(S.moon.H, S.moon.alt), ma = clear * (1 - smooth(-6, 12, alt) * 0.75);
+    const [mx, my] = bodyXY(S.moon.H, S.moon.alt), illum = (1 - Math.cos(2 * Math.PI * S.moon.phase)) / 2;
+    const ma = clear * (1 - smooth(-6, 12, alt) * 0.75) * (alt > -4 ? smooth(0.1, 0.35, illum) : 1);   // 明るい空では細い月を出さない
     g = c2.createRadialGradient(mx, my, 0, mx, my, 110); g.addColorStop(0, `rgba(220,228,255,${0.22 * ma})`); g.addColorStop(1, "rgba(220,228,255,0)");
     c2.fillStyle = g; c2.fillRect(mx - 110, my - 110, 220, 220);
     c2.globalAlpha = ma; c2.drawImage(moonCv, mx - 20, my - 20, 40, 40); c2.globalAlpha = 1;
@@ -866,25 +878,6 @@ function frame(tms) {
   }
   c2.globalAlpha = 1;
   if (v.cloud > 0.6) { c2.fillStyle = rgb(cc, (v.cloud - 0.6) * 0.9); c2.fillRect(0, 0, W, horizonY); }
-  // 湖面
-  g = c2.createLinearGradient(0, horizonY, 0, Hh); g.addColorStop(0, rgb(mix3(bot, [12, 16, 30], 0.35))); g.addColorStop(1, rgb(mix3(top, [4, 6, 14], 0.55)));
-  c2.fillStyle = g; c2.fillRect(0, horizonY, W, Hh - horizonY);
-  if (alt > -6 || (S.moon.alt > 0 && clear > 0.3)) {  // 光の道
-    const useSun = alt > -6, [lx] = useSun ? bodyXY(S.sun.H, alt) : bodyXY(S.moon.H, S.moon.alt), la = (useSun ? 0.2 : 0.1) * clear;
-    c2.strokeStyle = useSun ? `rgba(255,214,160,${la})` : `rgba(220,228,255,${la})`; c2.lineWidth = 1.2;
-    for (let i = 0; i < 16; i++) { const y = horizonY + 6 + i * i * (Hh - horizonY) / 256, wv = (10 + i * 7) * (1 + 0.3 * Math.sin(time * 0.8 + i)); c2.beginPath(); c2.moveTo(lx - wv, y); c2.lineTo(lx + wv, y); c2.stroke(); }
-  }
-  // 音の波紋(湖面): 遠いほど小さく、扁平な楕円で広がる
-  for (const r of ripples) {
-    r.life += dt / r.dur; const depth = clamp((r.y - horizonY) / (Hh - horizonY)), sc = 0.22 + 0.78 * depth;
-    for (let k = 0; k < (r.shimmer ? 1 : 3); k++) {
-      const lf = r.life - k * 0.16; if (lf <= 0) continue;
-      const rx = (r.r0 + r.grow * lf) * sc, a = (1 - lf) ** 2 * r.alpha * (1 - k * 0.28);
-      c2.strokeStyle = `rgba(255,248,232,${a})`; c2.lineWidth = (r.shimmer ? 0.8 : 1.3) * (0.6 + 0.6 * depth);
-      c2.beginPath(); c2.ellipse(r.x, r.y, rx, rx * 0.24, 0, 0, 6.2832); c2.stroke();
-    }
-  }
-  ripples = ripples.filter(r => r.life < 1);
   // 鳥の群れ: 約3分に一度、空を横切る
   if (!flock && time >= nextFlock) {
     nextFlock = time + 150 + Math.random() * 60;
@@ -908,12 +901,78 @@ function frame(tms) {
     c2.stroke(); c2.lineCap = "butt";
     if (u >= 1) flock = null;
   }
-  // 山の稜線(遠景3層)
+  // 山の稜線(遠景3層): 遠い層ほど空の色に溶ける(空気遠近)
+  const ridgeY = (rd, x) => { const u = x / W * rd.freq; const n = Math.sin(u * 3.1 + rd.seed[0]) * 0.5 + Math.sin(u * 7.3 + rd.seed[1]) * 0.28 + Math.sin(u * 17.1 + rd.seed[2]) * 0.12; return horizonY - (rd.base + rd.amp * (0.55 + 0.45 * n)) * Hh; };
   ridges.forEach((rd, i) => {
     c2.fillStyle = rgb(mix3(mix3(bot, mid, 0.5), [10, 13, 26], 0.42 + i * 0.22)); c2.beginPath(); c2.moveTo(0, horizonY + 2);
-    for (let x = 0; x <= W; x += 6) { const u = x / W * rd.freq; const n = Math.sin(u * 3.1 + rd.seed[0]) * 0.5 + Math.sin(u * 7.3 + rd.seed[1]) * 0.28 + Math.sin(u * 17.1 + rd.seed[2]) * 0.12; c2.lineTo(x, horizonY - (rd.base + rd.amp * (0.55 + 0.45 * n)) * Hh); }
-    c2.lineTo(W, horizonY + 2); c2.closePath(); c2.fill();
+    for (let x = 0; x < W; x += 6) c2.lineTo(x, ridgeY(rd, x));
+    c2.lineTo(W, ridgeY(rd, W)); c2.lineTo(W, horizonY + 2); c2.closePath(); c2.fill();
   });
+  // 湖面: 空と山を映し込み、さざ波で揺らす(遠くほど細かく、手前ほど大きく揺れる)
+  const lake = Hh - horizonY, calm = 1 - clamp(v.wind / 12) * 0.6 - v.precip * 0.3;
+  const rh = Math.ceil(lake * 0.9) + 4, rw = Math.max(1, Math.round(W * dpr / 2)), rhp = Math.max(1, Math.round(rh * dpr / 2));
+  if (!reflCv || reflCv.width !== rw || reflCv.height !== rhp) { reflCv = document.createElement("canvas"); reflCv.width = rw; reflCv.height = rhp; reflCtx = reflCv.getContext("2d"); }
+  reflCtx.drawImage(cv, 0, Math.max(0, (horizonY - rh) * dpr), W * dpr, rh * dpr, 0, 0, rw, rhp);   // 1コマに1回だけ写し取る(半分の解像度)
+  const rs2 = rhp / rh;
+  for (let d = 0; d < lake; d += 2) {
+    const k = d / lake, sl = rh - (d * 0.9 + 2);
+    const dx = Math.sin(d * 0.21 + time * 1.3) * (1 + 7 * k) * (1.4 - calm) + Math.sin(d * 0.057 - time * 0.7) * 3 * k;
+    c2.drawImage(reflCv, 0, Math.max(0, sl * rs2), rw, Math.max(1, 2 * rs2), dx, horizonY + d, W, 2.4);
+  }
+  g = c2.createLinearGradient(0, horizonY, 0, Hh);
+  const deep = mix3(top, [4, 6, 14], 0.6);
+  g.addColorStop(0, rgb(deep, 0.22)); g.addColorStop(0.4, rgb(deep, 0.42)); g.addColorStop(1, rgb(deep, 0.8));
+  c2.fillStyle = g; c2.fillRect(0, horizonY, W, lake);
+  c2.fillStyle = rgb(mix3(bot, [255, 255, 255], 0.25), 0.35); c2.fillRect(0, horizonY, W, 1);   // 水際の細い光
+  // 霞: 朝夕と霧・雨の日に、水平線に沿って淡い光の帯がかかる
+  const twilight = Math.exp(-Math.pow(alt / 9, 2)), haze = clamp(0.45 * twilight * (1 - v.cloud * 0.5) + 0.35 * v.fog + 0.2 * v.precip);
+  if (haze > 0.02) {
+    g = c2.createLinearGradient(0, horizonY - Hh * 0.09, 0, horizonY + Hh * 0.07); const hc = mix3(bot, [255, 255, 255], 0.2);
+    g.addColorStop(0, rgb(hc, 0)); g.addColorStop(0.55, rgb(hc, 0.5 * haze)); g.addColorStop(1, rgb(hc, 0));
+    c2.fillStyle = g; c2.fillRect(0, horizonY - Hh * 0.09, W, Hh * 0.16);
+  }
+  // 光の道と、光の色(昼と夕は金、夜は銀)
+  const useSun = alt > -6, lightCol = useSun ? mix3([255, 236, 200], [255, 196, 130], 1 - smooth(0, 25, alt)) : [214, 224, 255];
+  if (alt > -6 || (S.moon.alt > 0 && clear > 0.3)) {
+    const [lx] = useSun ? bodyXY(S.sun.H, alt) : bodyXY(S.moon.H, S.moon.alt), la = (useSun ? 0.24 : 0.14) * clear;
+    c2.strokeStyle = rgb(lightCol, la); c2.lineWidth = 1.2;
+    for (let i = 0; i < 18; i++) { const y = horizonY + 5 + i * i * lake / 330, wv = (8 + i * 7) * (1 + 0.35 * Math.sin(time * 0.8 + i * 1.7)); c2.beginPath(); c2.moveTo(lx - wv, y); c2.lineTo(lx + wv, y); c2.stroke(); }
+  }
+  // 音の波紋: 鳴った音が光の輪になって広がる(遠いほど小さく扁平に)
+  const rc = mix3(lightCol, [255, 255, 255], 0.35);
+  for (const r of ripples) {
+    r.life += dt / r.dur; const depth = clamp((r.y - horizonY) / lake), sc = 0.22 + 0.78 * depth;
+    if (!r.shimmer && r.life < 0.25) {   // 生まれた瞬間の小さな光
+      const ga = (1 - r.life / 0.25) * 0.5, gr = 18 * sc + 6;
+      g = c2.createRadialGradient(r.x, r.y, 0, r.x, r.y, gr); g.addColorStop(0, rgb(rc, ga)); g.addColorStop(1, rgb(rc, 0));
+      c2.fillStyle = g; c2.fillRect(r.x - gr, r.y - gr * 0.5, gr * 2, gr);
+    }
+    for (let k = 0; k < (r.shimmer ? 1 : 3); k++) {
+      const lf = r.life - k * 0.16; if (lf <= 0) continue;
+      const rx = (r.r0 + r.grow * lf) * sc, a = (1 - lf) ** 2 * r.alpha * (1 - k * 0.28);
+      c2.beginPath(); c2.ellipse(r.x, r.y, rx, rx * 0.24, 0, 0, 6.2832);
+      c2.strokeStyle = rgb(rc, a * 0.3); c2.lineWidth = (r.shimmer ? 2.4 : 4) * (0.6 + 0.6 * depth); c2.stroke();
+      c2.strokeStyle = rgb(rc, a); c2.lineWidth = (r.shimmer ? 0.8 : 1.3) * (0.6 + 0.6 * depth); c2.stroke();
+    }
+  }
+  ripples = ripples.filter(r => r.life < 1);
+  // 手前の岸と葦: 景色に奥行きを与える一番手前の層。風で揺れる
+  const bank = rgb(mix3(deep, [2, 3, 8], 0.55));
+  c2.fillStyle = bank; c2.beginPath(); c2.moveTo(0, Hh);
+  for (let x = 0; x <= W * 0.36; x += 8) { const u = x / (W * 0.36); c2.lineTo(x, Hh - Hh * (0.075 * (1 - u * u) + 0.006 * Math.sin(x * 0.03))); }
+  c2.lineTo(W * 0.36, Hh); c2.closePath(); c2.fill();
+  c2.beginPath(); c2.moveTo(W, Hh);
+  for (let x = W; x >= W * 0.8; x -= 8) { const u = (W - x) / (W * 0.2); c2.lineTo(x, Hh - Hh * (0.045 * (1 - u * u) + 0.004 * Math.sin(x * 0.05))); }
+  c2.lineTo(W * 0.8, Hh); c2.closePath(); c2.fill();
+  const sway = reducedMotion ? 0 : 1, gust = 0.5 + clamp(v.wind / 10);
+  c2.strokeStyle = bank; c2.lineCap = "round";
+  for (const rd of reeds) {
+    const x0 = rd.x * W, y0 = Hh - Hh * (rd.side < 0 ? 0.075 * (1 - (rd.x / 0.36) ** 2) : 0.045 * (1 - ((1 - rd.x) / 0.2) ** 2)) + 2, h = rd.h * Hh;
+    const bend = (Math.sin(time * rd.sp + rd.ph) * 0.5 + 0.6) * gust * sway * rd.flex * h;
+    c2.lineWidth = rd.w; c2.beginPath(); c2.moveTo(x0, y0); c2.quadraticCurveTo(x0 + bend * 0.2, y0 - h * 0.55, x0 + bend, y0 - h); c2.stroke();
+    if (rd.head) { c2.lineWidth = rd.w * 2.6; c2.beginPath(); c2.moveTo(x0 + bend * 0.92, y0 - h * 0.86); c2.lineTo(x0 + bend * 1.04, y0 - h * 1.04); c2.stroke(); }
+  }
+  c2.lineCap = "butt";
   // 霧
   if (v.fog > 0.02) { g = c2.createLinearGradient(0, horizonY * 0.3, 0, Hh); const fc = mix3([70, 76, 96], [232, 236, 240], day); g.addColorStop(0, rgb(fc, 0)); g.addColorStop(0.55, rgb(fc, 0.6 * v.fog)); g.addColorStop(1, rgb(fc, 0.5 * v.fog)); c2.fillStyle = g; c2.fillRect(0, 0, W, Hh); }
   // 雨・雪
@@ -936,6 +995,15 @@ function frame(tms) {
   }
   // 雷光(弱く、連続させない)
   if (flash > 0.005) { c2.fillStyle = `rgba(235,240,255,${flash * 0.16})`; c2.fillRect(0, 0, W, Hh); flash *= Math.pow(0.02, dt); }
+  // 仕上げ: 周辺減光と細かな粒子(画面サイズが変わったときだけ作り直す)で、どの時間・天気でも同じ一枚の絵の質感にそろえる
+  if (!vignette || vignette.width !== cv.width) {
+    vignette = document.createElement("canvas"); vignette.width = cv.width; vignette.height = cv.height;
+    const vc = vignette.getContext("2d"), r0 = Math.hypot(W, Hh) * dpr / 2, gv = vc.createRadialGradient(cv.width / 2, cv.height * 0.46, r0 * 0.45, cv.width / 2, cv.height * 0.46, r0);
+    gv.addColorStop(0, "rgba(6,8,18,0)"); gv.addColorStop(1, "rgba(6,8,18,0.42)"); vc.fillStyle = gv; vc.fillRect(0, 0, cv.width, cv.height);
+    if (grainPat) { vc.globalAlpha = 0.045; vc.fillStyle = grainPat; vc.fillRect(0, 0, cv.width, cv.height); vc.globalAlpha = 1; }   // 粒子もここで一度だけ焼き込む
+  }
+  c2.setTransform(1, 0, 0, 1, 0, 0); c2.drawImage(vignette, 0, 0); c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+
   requestAnimationFrame(frame);
 }
 engine.onNote = n => {
